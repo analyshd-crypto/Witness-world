@@ -1,0 +1,17 @@
+[entropy]
+counts = [1.0, 2.0, 7.0, 3.0]
+normalized_entropy = 0.8345901684333654
+
+[entropy_budget]
+information_gained = 5.0
+entropy_cost = 2.0
+threshold = 2.4
+ratio = 2.5
+selected = true
+
+[prediction]
+probabilities = [0.6, 0.4]
+outcomes = [10.0, 20.0]
+mean = 14.0
+std_dev = 4.898979485566356
+ci95 = [10.0, 20.0]

@@ -1,0 +1,20 @@
+{
+  "name": "trion-witnessed-world",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --project ../sdk/typescript/tsconfig.json",
+    "test:sdk": "node --experimental-strip-types ../sdk/typescript/runtime-tests/client.test.mjs"
+  },
+  "dependencies": {
+    "esbuild-wasm": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "lucide-react": "1.88.0"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

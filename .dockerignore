@@ -1,0 +1,12 @@
+.venv
+__pycache__
+*.py[cod]
+data
+tmp
+runtime
+tests
+frontend/node_modules
+frontend/dist
+gateway/bin
+.env
+.git

@@ -1,0 +1,77 @@
+# TRION formula and architecture crosswalk
+
+The PDF summary reports “57 formulas” and four proofs, but it does not enumerate a one-to-one list of 57 callable equations. The backend currently exposes 87 named operations. Many operations group several equations or thresholds, while some PDF items are architectures or claims that cannot be treated as verified math. This table maps every numbered formula heading in the PDF to the implementation and its actual limits.
+
+| Source section | Backend operation(s) | Implementation status and limits |
+| --- | --- | --- |
+| L0.1 Behavioral Hash | `normalized_magnitude`, `behavioral_hash`, `canonical_json`, `verify_behavioral_hash` | Implements the source's log-normalized magnitude input and deterministic SHA3 digest. It is not a signature, identity proof, or post-quantum construction. |
+| L0.2 Entity Resolution | `entity_resolution_confidence` | Candidate score from supplied evidence; never verifies a real-world identity. |
+| L0.3 Resonance | `resonance_communicates` | Set overlap over public-work topics powers an explainable shared-topic prompt in co-creator discovery. Private-work tags are excluded; it does not rank or score members. There is no validated archetype library. |
+| L0.4 Information Conservation | `information_conservation`, `information_ledger` | Computes `I_total(t−1) + ΔI_consumed − ΔI_transformed`, reports whether the resulting balance is non-negative, and checks the source's separate `ΔI_transformed ≥ 0` constraint. This arithmetic does not establish a physical conservation law or independently prove that information cannot be lost. |
+| L0.5 Signal Selection | `signal_selection` | Computes a candidate ratio from caller-provided values. |
+| L0.6 Evolutionary Fitness | `evolutionary_fitness` | Computes the proposed plain product PA·ICE·AS·Love from caller inputs (Love = 0 forces F = 0). |
+| L1.1 Physical Richness | `shannon_entropy`, `physical_richness` | Uses the source equation `(1/N) · Σ(w_i · H(f_i))` over active features; requires normalized features and supplied weights. The optional chain indexer stores raw allowlisted logs but does not decode physical features or supply learned weights. |
+| L1.2 Manipulation Fingerprints | `manipulation_fingerprints`, `adjusted_physical`, `oracle_price_deviation`, `cyclic_flow_ratio`, `mev_extraction_rate`, `sybil_lp_ratio` | Implements proposed threshold heuristics and their raw ratio inputs; no live data, validated thresholds, or misconduct finding. |
+| L1.3 Temporal Coherence | `temporal_coherence` | Computes freshness from supplied timestamps; it does not validate clock sources. |
+| L1.4 Transduction Integrity | `transduction_integrity` | Computes a product from caller-supplied calibration values; no connected sensors. |
+| L2.1 Akashic Depth | `akashic_depth` | Numerical integration of supplied samples; there is no global immutable history store. |
+| L2.2 Archetype Similarity | `cosine_similarity` | Vector similarity only; there is no validated archetype library. |
+| L2.3 Genesis Confidence and Blend | `genesis_confidence`, `genesis_blend`, `genesis_archetype_valuation` | Computes supplied depth, direct/archetype blend and similarity-weighted archetype value; no Genesis product signal. |
+| L2.4 Resurrection Inference | `resurrection_score`, `resurrection_classification` | Implements `w_d · e^(-κT) · w_c · similarity · w_x · g(C)` with separate caller-supplied `weight_x` and continuation evidence; classification uses clearly labelled local thresholds and does not identify an actor. |
+| L2.5 Convergence Theorem | `empirical_convergence_floor` | Reports observed error only. The asymptotic theorem and its proof are not implemented or independently verified. |
+| L2.6 Fork Resolution | `fork_resolution` | Computes proposed inherited-depth splits; no chain fork registry or signal delivery. |
+| L2.7 Trajectory Anomaly | `kl_divergence`, `trajectory_anomaly` | Requires caller-supplied actual/expected distributions and a historical baseline. It flags a research candidate for human review; it never invalidates Genesis, locks confidence, or raises a manipulation finding. |
+| L3.1 Mental Confidence | `mental_confidence` | Uses caller-supplied interval widths; it is not accuracy or calibrated confidence. |
+| L3.2 Observer Effect | `observer_adjustment` | Computes the proposed adjustment from a caller-supplied effect value; no market-impact history is collected. |
+| L3.3 ANIMA Score and Output | `pattern_coherence_ratio`, `anima_score`, `source_weighted_agreement`, `anima_probability_distribution` | Computes PCR as the share of tracked pattern coherences strictly above θ, then `PCR × HA × CA`; credibility below 0.30 is flagged and excluded until caller-supplied review, and values below 0.10 are separately identified. Distribution outputs name missing required fields and always remain unready; there is no point-prediction field, calibrated interval, crawler, model, source registry, or outcome labels. |
+| L3.4 Source Credibility | `source_credibility_update` | Computes `clamp(CRED_prior × α_decay^days + β_update × Σ(event_delta))` with source default α=0.99/day; event deltas and β are caller supplied, bounded to the proposed score range, and do not establish trusted source history. |
+| L3.5 Reflexivity and Manifestation Gap | `anima_reflexivity_adjustment`, `reflexivity_assessment`, `manifestation_gap`, `manifestation_gap_rolling` | Returns the source's threshold flag, warning and dampened score; signed predicted-minus-observed timing gaps and a caller-history rolling mean. No automatic model correction or Akashic timing database. |
+| L3.6 Predictive Completeness Limit | `predictive_completeness_limit` | Computes the proposed entropy ratio only; it does not establish a physical limit. |
+| L3.7 Intelligence Maintenance | `intelligence_maintenance`, `intelligence_maintenance_status` | Computes an accuracy ratio and the proposed threshold-triggered action list with a 24-hour target; no retraining, replacement, or automated correction runs. |
+| L4.1–L4.2 Diversity-Weighted BFT | `diversity_weighted_consensus`, `diversity_weighted_bft`, `validator_diversity` | Uses `d_j = 1 − corr_j` and `s_j × d_j` for consensus weights and effective-stake HHI; correlations must be finite and in [-1,1]. Candidate arithmetic only; there are no validators, network messages, Byzantine fault-tolerance implementation, or safety proof. |
+| L4.3–L4.6 Living Security | `genomic_key_evolution`, `complementary_strands`, `combined_security_score` | SHA3 digests and caller-supplied assessment product only. The PDF's Kolmogorov, causal-history, and quantum/ontological security claims are unverified. |
+| L4.7 Security Bootstrap | `security_bootstrap` | Computes proposed weights from caller values; no multisig, HSM, key rotation, or transition process is deployed. |
+| L4.8 HHI and Geographic Enforcement | `validator_diversity`, `hhi_response_tier`, `geographic_validator_status` | HHI uses diversity-adjusted effective stake when correlations are supplied; raw stake HHI is labeled as a proxy when they are missing. Reports candidate concentration status; no incentives, caps, consensus pause, or geographic enforcement is active. |
+| L4.9 Slashing, Rewards and Dispute Resolution | `validator_slash_amount`, `validator_reward`, `dispute_outcome` | Calculates proposed slash, reward and upheld/rejected challenge arithmetic, including 72-hour window and panel label. No stake, notification, challenge bond, validator review, human council, or live slash exists. |
+| L5.1 Dynamic Threshold | `dynamic_threshold` | Computes the proposed threshold from supplied normalized volatility. |
+| L5.2 Five-Plane Coherence | `master_equation`, `WEIGHT_PROFILES`, `ASSET_WEIGHTS` | Computes a research candidate only when all planes are supplied; weights and inputs have not been calibrated. |
+| L5.3 Moat Value | `moat_value` | Illustrative six-factor product; it is not demonstrated economic value. |
+| L5.4 Master Equation | `master_equation`, `silence_signal` | Returns a never-emitted `VALUATION` or `SILENCE` research candidate. Missing planes and unprovided envelope fields stay unavailable; structured silence carries gap, limiting plane, trend and ETA only when caller history is supplied. |
+| L6.1 Biological Capital | `biological_capital`, `biological_capital_inputs`, `ecosystem_health_signal` | Computes supplied flow/resilience/uniqueness/interdependence components and the proposed regional-decline signal; no ecological source validation or sensors. |
+| L6.2 Biological Rhythm Timer | `biological_time` | Computes calendar phase values from a timestamp; no biological rhythms are measured. |
+| L7.1 Natural Liquidity | `natural_liquidity`, `liquidity_origin`, `liquidity_health`, `liquidity_consistency`, `liquidity_stress_resilience` | Computes caller-supplied normalized inputs, the 0.70/0.30 `LIQUIDITY_HEALTH` boundaries, current-versus-baseline correlation and stress ratio; no order-book or liquidity-provider index, and raw EVM logs are not interpreted as liquidity data. |
+| L7.2 Energy Participation | `energy_participation`, `value_creation_ratio`, `protocol_activity_entropy`, `deployer_commitment` | Computes caller-supplied ratios, activity entropy and deployer commitment; no contributor or deployment telemetry. |
+| L8.1 Sovereign Behavioral Assessment | `sovereign_behavioral_assessment`, `economic_behavioral_signal`, `institutional_quality_signal`, `social_stability_signal`, `governance_behavioral_signal`, `cross_chain_capital_confidence` | Missing data returns an incomplete candidate. Subcomponent arithmetic is exposed for supplied observations. CI95, cultural context and data provenance remain unavailable unless supplied; the appeal mechanism is marked unconfigured. Any score is non-decisional and cannot drive country ranking, lending, sanctions, or access. |
+| L9.1 Cross-Species Liquidity | `cross_species_liquidity`, `territory_viability`, `food_security`, `reproduction_rate`, `threat_pressure` | Illustrative arithmetic and component ratios only; no sensor-backed ecological measures or funding decisions. |
+| L9.2 System Information Ledger | `information_ledger` | Computes a supplied balance; no append-only global Akashic Index or physical information proof. |
+| L14 Part 14.1–14.4 Governance Gates | `initialization_valid`, `anti_weaponization_enforced`, `gratitude_ratio`, `unknown_unknown_budget` | Implements the source's initialization, anti-weaponization, Gratitude and 10% unknown-unknown reserve comparisons. No validator network, governance contracts, multisig, time-lock, freeze switch, or reserve account is deployed. |
+
+## Proof claims
+
+The four source claims—manipulation resistance, consensus safety, quantum resistance, and signal convergence—are not proof artifacts supplied by the PDF. No proof has been independently verified (`proofs_independently_verified: 0`). Code that calculates a related expression does not prove its stated theorem.
+
+## TypeScript signal contract
+
+`sdk/typescript/src/signals.ts` defines the PDF's 19 signal names and shared signal envelope. Its discriminated union keeps `SILENCE` and `VALUATION` distinct and requires the common confidence interval, five-plane breakdown, temporal fields, provenance, validator metadata, and biological-time fields. Type checks include an expected compile failure for assigning a `SILENCE` value to `VALUATION`, plus an exhaustive 19-type switch. This is a schema and compile-time safety layer only; the local FastAPI service does not publish any `TRIONSignal` values.
+
+`rust/trion-core` compiles to WebAssembly and implements the source's SHA3-256 complementary-strand construction. The TypeScript SDK uses it to recalculate stored world-event digests during privacy export. The check establishes consistency with the stored payload bytes; it does not establish authorship, truth, or tamper resistance against a database administrator.
+
+## Product integration
+
+The end-user flow uses `complementary_strands` to attach and recompute a reproducible integrity digest for explicit event and evidence records. It uses L0.3 `resonance_communicates` on public-work tags to show a transparent shared-topic reason during co-creator discovery; private tags are excluded. Product BEO scores additionally use `master_equation`, `shannon_entropy`, and `moat_value` over local records (see the Witness World crosswalk below). The remaining operations are available for authenticated research review and are not used for ecological certification, sovereign decisions, or live security enforcement.
+
+## Witness World action economy, Love Protocol, and Living Security crosswalk
+
+| New operation | Source | Implementation | Coverage boundary |
+| --- | --- | --- | --- |
+| Nine behavioural features | Witness World action economy requirements | `backend/action_economy.py` measures frequency, diversity, persistence, reciprocity, novelty, consistency, context richness, evidence quality and negative space from the local ledger and caller inputs. | Caller-supplied and local observations only. |
+| Action gain/cost and depth | Action economy requirements plus L0.5 strict decision | `information_gain = base_gain * (0.6 + 0.6*coherence) * (0.7 + 0.5*evidence_quality)`, `entropy_cost = base_cost * (1.2 - 0.5*negative_space)`, `depth_delta = max(0, gain - cost)`. | Arithmetic only; no real-world information measurement. |
+| Master equation for BEO snapshots | L5.4 | `backend/beo.py compute_snapshot` uses `protocol.master_equation` with five caller-supplied planes. | Research candidate; no emitted TRIONSignal. |
+| Moat compounding | `protocol.moat_value` with D/Q/R/X/F/N factors | `backend/action_economy.py` builds the six factors from local records and stores `moat_snapshots`. | Deterministic calculation over local records. |
+| 15% Commons split | Action economy requirements and Commons policy | `commons.planned_distribution`: creator 85%, commons 15%, categories 40/30/20/10 with largest-remainder rounding. Love Protocol records the same split in `love_ledger`. | Accounting preview only; no real money. |
+| Autonomous funding and matching | Witness World blueprint | When the creator-funding bucket reaches 15 WIT, public BEOs that pass the blueprint gate receive the bucket proportional to depth*coherence*Love (Action economy math: F = 0 if Love = 0). The gate is: depth > 10 local units (local default; source gives no number), coherence > 0.75, Love > 0.50, negative space < 0.20, and archetype in the mapped set {BUILDER→Builder, CREATOR→Weaver, INNOVATOR→Explorer, CULTIVATOR→Steward}. The same gate produces local auto-connect/auto-certify/auto-fund proposals. | Deterministic allocation and candidate suggestions over local records. No outbound contact, identity certification, payment or transfer. |
+| Genomic key evolution | L4 | `living_security.rotate_key` uses `protocol.genomic_key_evolution`. | Digest chain only; not a key agreement or signature. |
+| Living Security score | Living Security description | Geometric mean of eight DNA components computed from local behavioural records. | Caller-configured placeholders for PQC and conventional crypto are marked unverified. |
+| CRISPR signature | Living Security description | SHA3 digest over sorted action kinds and the current key digest. | Integrity fingerprint only. |
+
+See `docs/WITNESS_WORLD_ECONOMY.md` for the implemented modules, routes and honest limits.

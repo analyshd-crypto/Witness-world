@@ -1,0 +1,74 @@
+services:
+  db:
+    image: timescale/timescaledb:2.32.2-pg17-oss
+    environment:
+      POSTGRES_DB: witness_world
+      POSTGRES_USER: trion
+      POSTGRES_PASSWORD: ${TRION_DB_PASSWORD:?Run start-timescale.ps1 to create the local secret}
+      TRION_DOCKER_APP_PASSWORD: ${TRION_DOCKER_APP_PASSWORD:?Run setup-timescale.ps1 to create the app-role secret}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - trion_timescale_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trion -d witness_world"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      TRION_DATABASE_URL: postgresql+psycopg://witness_world_app:${TRION_DOCKER_APP_PASSWORD}@db:5432/witness_world
+      TRION_ADMIN_DATABASE_URL: postgresql+psycopg://trion:${TRION_DB_PASSWORD}@db:5432/witness_world
+      TRION_DOCKER_APP_PASSWORD: ${TRION_DOCKER_APP_PASSWORD}
+      TRION_DATA_DIR: /app/data
+      TRION_MEDIA_DIR: /app/data/media
+      TRION_SEED_DEMO_DATA: ${TRION_SEED_DEMO_DATA:-false}
+      TRION_EVM_RPC_URL: ${TRION_EVM_RPC_URL:-}
+      TRION_EVM_CHAIN_ID: ${TRION_EVM_CHAIN_ID:-}
+      TRION_EVM_ADDRESSES: ${TRION_EVM_ADDRESSES:-}
+      TRION_EVM_START_BLOCK: ${TRION_EVM_START_BLOCK:-0}
+      TRION_EVM_FINALITY_TAG: ${TRION_EVM_FINALITY_TAG:-finalized}
+      TRION_EVM_POLL_SECONDS: ${TRION_EVM_POLL_SECONDS:-15}
+      TRION_EVM_BLOCK_RANGE: ${TRION_EVM_BLOCK_RANGE:-50}
+      TRION_EVM_MAX_REORG_DEPTH: ${TRION_EVM_MAX_REORG_DEPTH:-64}
+      TRION_EVM_RPC_TIMEOUT_SECONDS: ${TRION_EVM_RPC_TIMEOUT_SECONDS:-10}
+      TRION_SMTP_HOST: ${TRION_SMTP_HOST:-}
+      TRION_SMTP_PORT: ${TRION_SMTP_PORT:-}
+      TRION_SMTP_FROM: ${TRION_SMTP_FROM:-}
+      TRION_SMTP_USERNAME: ${TRION_SMTP_USERNAME:-}
+      TRION_SMTP_PASSWORD: ${TRION_SMTP_PASSWORD:-}
+      TRION_SMTP_USE_SSL: ${TRION_SMTP_USE_SSL:-false}
+      TRION_SMTP_TIMEOUT_SECONDS: ${TRION_SMTP_TIMEOUT_SECONDS:-10}
+      TRION_PUBLIC_BASE_URL: ${TRION_PUBLIC_BASE_URL:-}
+      TRION_PAYSTACK_SECRET_KEY: ${TRION_PAYSTACK_SECRET_KEY:-}
+      TRION_PAYSTACK_WEBHOOK_SECRET: ${TRION_PAYSTACK_WEBHOOK_SECRET:-}
+      TRION_PAYSTACK_CURRENCY: ${TRION_PAYSTACK_CURRENCY:-NGN}
+      TRION_USSD_SIMULATOR_ENABLED: ${TRION_USSD_SIMULATOR_ENABLED:-false}
+      TRION_USSD_CALLBACK_SECRET: ${TRION_USSD_CALLBACK_SECRET:-}
+      TRION_GATEWAY_LISTEN: 0.0.0.0:8000
+      TRION_GATEWAY_UPSTREAM: http://127.0.0.1:8001
+      TRION_GATEWAY_ALLOWED_HOSTS: "${TRION_GATEWAY_ALLOWED_HOSTS:-127.0.0.1,localhost,::1}"
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    volumes:
+      - trion_media_data:/app/data/media
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+volumes:
+  trion_timescale_data:
+  trion_media_data:
