@@ -674,6 +674,8 @@ export function createWitnessWorldClient(options: WitnessWorldClientOptions = {}
       return request<unknown[]>(`/api/beo/directory${suffix}`);
     },
     beoProfile: (beoId: string) => request<unknown>(`/api/beo/${encodeURIComponent(beoId)}`),
+    beoBehavioralHashes: (beoId: string, limit = 100) =>
+      request<unknown>(`/api/beo/${encodeURIComponent(beoId)}/behavioral-hashes?limit=${encodeURIComponent(String(limit))}`),
     beoConnections: (beoId: string, filters: { limit?: number; entity_kind?: string; archetype?: string; domain?: string } = {}) => {
       const query = new URLSearchParams();
       if (filters.limit) query.set("limit", String(filters.limit));
@@ -686,6 +688,18 @@ export function createWitnessWorldClient(options: WitnessWorldClientOptions = {}
     beoEligibility: (beoId: string) => request<unknown>(`/api/beo/${encodeURIComponent(beoId)}/eligibility`),
     beoInvest: (beoId: string, payload: Record<string, unknown>) => json<unknown>(`/api/beo/${encodeURIComponent(beoId)}/invest`, payload),
     beoInvestments: (beoId: string) => request<unknown[]>(`/api/beo/${encodeURIComponent(beoId)}/investments`),
+    beoReadings: (beoId: string, filters: { kind?: string; limit?: number } = {}) => {
+      const query = new URLSearchParams();
+      if (filters.kind) query.set("kind", filters.kind);
+      if (filters.limit) query.set("limit", String(filters.limit));
+      const suffix = query.size ? `?${query.toString()}` : "";
+      return request<unknown[]>(`/api/beo/${encodeURIComponent(beoId)}/readings${suffix}`);
+    },
+    recordReading: (
+      beoId: string,
+      payload: { kind: string; inputs: Record<string, unknown>; note?: string; is_public?: boolean }
+    ) => json<unknown>(`/api/beo/${encodeURIComponent(beoId)}/readings`, payload),
+    validators: () => request<unknown>("/api/validators"),
     loveSummary: () => request<unknown>("/api/love"),
     falsifiability: () => request<unknown>("/api/falsifiability"),
     governance: () => request<unknown>("/api/governance"),

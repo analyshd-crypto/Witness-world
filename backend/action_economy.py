@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from . import akashic, akashic_store, beo, living_security, protocol
+from . import akashic, akashic_store, beo, living_security, protocol, rust_integrity
 
 PROTOCOL_VERSION = "action-economy-v1"
 FEATURE_NAMES = (
@@ -120,6 +120,210 @@ def _behavioral_hash_for_action(
         "block_hash": head["chain_hash"] if head else "GENESIS",
     }
     return event, protocol.behavioral_hash(event)
+
+
+def _local_manipulation_observations(
+    connection,
+    beo_id: str,
+    *,
+    actor_id: str | None,
+    now: datetime,
+) -> dict[str, Any]:
+    """L1.2 app-layer observations from the local ledger (honest subset).
+
+    Only FAKE_VOLUME_PROTOCOL can trigger from local action data today:
+    low source entropy plus a >10x spike versus the BEO's own daily average.
+    Other fingerprint inputs stay zero (unavailable locally) rather than
+    being invented.
+    """
+    prior = _prior_actions(connection, beo_id, limit=240)
+    actors = {str(row["actor_id"]) for row in prior if row.get("actor_id")}
+    if actor_id:
+        actors.add(str(actor_id))
+    source_counts: dict[str, int] = {}
+    for row in prior:
+        source = str(row.get("source") or "")
+        if source:
+            source_counts[source] = source_counts.get(source, 0) + 1
+    cutoff = now.timestamp() - 86400.0
+    recent = 0
+    for row in prior:
+        try:
+            if _parse_time(str(row["occurred_at"])).timestamp() >= cutoff:
+                recent += 1
+        except (TypeError, ValueError):
+            continue
+    times = []
+    for row in prior:
+        try:
+            times.append(_parse_time(str(row["occurred_at"])))
+        except (TypeError, ValueError):
+            continue
+    span_days = max(1.0, (max(times) - min(times)).total_seconds() / 86400.0) if len(times) >= 2 else 1.0
+    baseline_daily = max(1.0, len(prior) / span_days)
+    return {
+        "counterparty_count": len(actors),
+        "volume_source_entropy": protocol.shannon_entropy(list(source_counts.values())) if source_counts else 0.0,
+        "volume_entropy_baseline": 1.0,
+        "volume_spike_ratio": recent / baseline_daily if baseline_daily else 0.0,
+        "volume_entropy_threshold": 0.5,
+    }
+
+
+TRAJECTORY_MIN_PRIOR = 3
+
+
+def _physical_richness(features: Mapping[str, float]) -> float:
+    """L1.1 in the Rust core when available; identical Python fallback."""
+    try:
+        return rust_integrity.physical_richness(features)
+    except (rust_integrity.RustIntegrityUnavailable, ValueError, TypeError):
+        return protocol.physical_richness(features)
+
+
+def _prior_action_payloads(connection, beo_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Return recorded action payloads for a BEO, oldest first."""
+    rows = connection.execute(
+        "SELECT payload_json FROM akashic_entries WHERE beo_id=? AND kind LIKE 'action.%' "
+        "ORDER BY sequence DESC LIMIT ?",
+        (beo_id, int(limit)),
+    ).fetchall()
+    payloads: list[dict[str, Any]] = []
+    for row in reversed(rows):
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(payload, dict):
+            payloads.append(payload)
+    return payloads
+
+
+def _trajectory_anomaly(
+    connection,
+    beo_id: str,
+    measured: Mapping[str, Any],
+    matches: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """L2.7 local adaptation: action feature distribution vs matched archetype.
+
+    The baseline is the BEO's own prior divergence history. Without at least
+    three prior observations no candidate is raised. A candidate sets a local
+    review lock only; it never invalidates a signal or finds misconduct.
+    """
+    if not matches or not ARCHETYPE_VECTORS:
+        return {
+            "status": "unavailable_no_archetype_match",
+            "kl_divergence": None,
+            "anomaly_candidate": None,
+            "genesis_confidence_locked": False,
+            "human_review_required": False,
+            "availability": "unavailable_no_archetype_prototype",
+        }
+    archetype = str(matches[0]["archetype"])
+    expected = ARCHETYPE_VECTORS.get(archetype)
+    if expected is None:
+        return {
+            "status": "unavailable_no_archetype_prototype",
+            "kl_divergence": None,
+            "anomaly_candidate": None,
+            "genesis_confidence_locked": False,
+            "human_review_required": False,
+            "availability": "unavailable_no_archetype_prototype",
+        }
+    actual = [float(measured[name]) for name in FEATURE_NAMES]
+    divergence: float | None = None
+    try:
+        divergence = round(protocol.kl_divergence(actual, expected), 6)
+    except ValueError:
+        divergence = None
+    prior: list[float] = []
+    prior_locked = False
+    for payload in _prior_action_payloads(connection, beo_id):
+        previous = payload.get("trajectory_anomaly")
+        if not isinstance(previous, dict):
+            continue
+        if previous.get("genesis_confidence_locked"):
+            prior_locked = True
+        value = previous.get("kl_divergence")
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)):
+            prior.append(float(value))
+    common = {
+        "formula": "L2.7",
+        "matched_archetype": archetype,
+        "kl_divergence": divergence,
+        "baseline_observations": len(prior),
+        "anomaly_candidate": None,
+        "genesis_confidence_locked": prior_locked,
+        "human_review_required": False,
+        "status": "insufficient_history",
+        "availability": "local_action_vector_vs_archetype_prototype_no_validated_baseline",
+        "notice": (
+            "A local research metric comparing the action feature distribution with the "
+            "matched archetype prototype. It is not a misconduct finding."
+        ),
+    }
+    if len(prior) < TRAJECTORY_MIN_PRIOR:
+        return common
+    baseline_mean = statistics.fmean(prior)
+    baseline_stddev = statistics.pstdev(prior)
+    try:
+        assessment = protocol.trajectory_anomaly(
+            actual, expected, baseline_mean, baseline_stddev, 2.0
+        )
+    except ValueError:
+        common["status"] = "unavailable_divergence_undefined"
+        return common
+    candidate = bool(assessment["anomaly_candidate"])
+    locked = bool(prior_locked or candidate)
+    return {
+        **common,
+        "kl_divergence": assessment["kl_divergence"],
+        "baseline_mean": round(assessment["baseline_mean"], 6),
+        "baseline_stddev": round(assessment["baseline_stddev"], 6),
+        "sigma_threshold": assessment["sigma_threshold"],
+        "threshold": round(float(assessment["threshold"]), 6),
+        "anomaly_candidate": candidate,
+        "genesis_confidence_locked": locked,
+        "human_review_required": candidate,
+        "status": "research_candidate",
+        "availability": "computed_from_local_action_history_vs_archetype_prototype",
+    }
+
+
+def _information_conservation_for_action(
+    connection,
+    beo_id: str,
+    information_gain: float,
+    entropy_cost: float,
+) -> dict[str, Any]:
+    """L0.4 local accounting: carry the previous balance into this action."""
+    previous_total = 0.0
+    prior = _prior_action_payloads(connection, beo_id, limit=1)
+    if prior:
+        conservation = prior[-1].get("information_conservation")
+        if isinstance(conservation, dict):
+            carried = conservation.get("carried_total")
+            if isinstance(carried, (int, float)) and not isinstance(carried, bool) and math.isfinite(float(carried)):
+                previous_total = max(0.0, float(carried))
+    result = protocol.information_conservation(previous_total, information_gain, entropy_cost)
+    balance = float(result["total"])
+    return {
+        "formula": "L0.4",
+        "previous_total": round(previous_total, 6),
+        "consumed": round(float(information_gain), 6),
+        "transformed": round(float(entropy_cost), 6),
+        "balance_total": round(balance, 6),
+        "carried_total": round(max(0.0, balance), 6),
+        "nonnegative": bool(result["nonnegative"]),
+        "transformed_nonnegative": bool(result["transformed_nonnegative"]),
+        "constraint_satisfied": bool(result["constraint_satisfied"]),
+        "basis": "local_action_information_gain_minus_entropy_cost_accounting",
+        "notice": (
+            "Local accounting units only. This arithmetic does not establish a physical "
+            "conservation law or prove that information cannot be lost."
+        ),
+    }
 
 
 ACTION_TYPES: dict[str, dict[str, Any]] = {
@@ -428,6 +632,51 @@ def _source_archetype(archetype: str | None) -> str | None:
         if archetype == local_name:
             return source_name
     return None
+
+
+def behavioral_hashes_for(connection, beo_id: str, limit: int = 100) -> list[dict[str, Any]]:
+    """Return L0.1 Behavioral Hashes stored in Akashic payloads, reverified.
+
+    Hashes live inside the append-only Akashic entries (single source of
+    truth); this reads them back and recomputes each dual-strand digest so
+    callers get a tamper check, not just stored values.
+    """
+    canonical_beo_id(beo_id)
+    limit = max(1, min(int(limit), 200))
+    rows = connection.execute(
+        "SELECT sequence,kind,payload_json,chain_hash,occurred_at FROM akashic_entries "
+        "WHERE beo_id=? AND (kind LIKE 'action.%' OR kind='investment.recorded') "
+        "ORDER BY sequence ASC LIMIT ?",
+        (beo_id, limit),
+    ).fetchall()
+    result: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        signature = payload.get("behavioral_hash")
+        event = payload.get("behavioral_hash_event")
+        if not isinstance(signature, dict) or not isinstance(event, dict):
+            continue
+        try:
+            verified = bool(protocol.verify_behavioral_hash(event, signature))
+        except (ValueError, TypeError):
+            verified = False
+        result.append(
+            {
+                "sequence": int(row["sequence"]),
+                "kind": row["kind"],
+                "occurred_at": row["occurred_at"],
+                "chain_hash": row["chain_hash"],
+                "event_type": event.get("event_type"),
+                "sense": signature.get("sense"),
+                "antisense": signature.get("antisense"),
+                "payload_hash": signature.get("payload_hash"),
+                "verified": verified,
+            }
+        )
+    return result
 
 
 def _eligibility_from_values(
@@ -1085,9 +1334,30 @@ def record_action(
     )
     feature_vector = [measured[name] for name in FEATURE_NAMES]
     matches = archetype_matches(measured)
+    depth_before = _profile_stats(connection, beo_id)["depth"]
+    trajectory = _trajectory_anomaly(connection, beo_id, measured, matches)
+    conf_genesis_locked = bool(trajectory["genesis_confidence_locked"])
     conf_genesis = protocol.genesis_confidence(
-        _profile_stats(connection, beo_id)["depth"] + depth_delta, GENESIS_LAMBDA
+        depth_before if conf_genesis_locked else depth_before + depth_delta, GENESIS_LAMBDA
     )
+    conservation = _information_conservation_for_action(
+        connection, beo_id, information_gain, entropy_cost
+    )
+    # L1.1/L1.2 + L0.5, computed before the Akashic payload is sealed.
+    richness_features = {
+        name: (1.0 - float(value) if name == "negative_space" else float(value))
+        for name, value in measured.items()
+    }
+    physical_richness = _physical_richness(richness_features)
+    manipulation = protocol.manipulation_fingerprints(
+        _local_manipulation_observations(
+            connection, beo_id, actor_id=actor_id, now=now
+        )
+    )
+    physical_adjusted = protocol.adjusted_physical(
+        physical_richness, float(manipulation["score"])
+    )
+    selection = protocol.signal_selection(information_gain, entropy_cost, 1.0)
     payload = {
         "action_id": action_id,
         "beo_id": beo_id,
@@ -1111,6 +1381,15 @@ def record_action(
         "feature_vector": feature_vector,
         "archetype_matches": matches,
         "conf_genesis": conf_genesis,
+        "physical_richness": physical_richness,
+        "physical_adjusted": physical_adjusted,
+        "manipulation_score": float(manipulation["score"]),
+        "manipulation_alerts": manipulation["alerts"],
+        "signal_selected": bool(selection["selected"]),
+        "selection_ratio": selection["ratio"],
+        "trajectory_anomaly": trajectory,
+        "conf_genesis_locked": conf_genesis_locked,
+        "information_conservation": conservation,
     }
     entry = akashic_store.append_entry(
         connection,
@@ -1202,11 +1481,15 @@ def record_action(
     )
     snapshot = None
     try:
+        # Plane proxies are labelled local stand-ins until the validator
+        # panel (Sigma), annotation network (K), and ANIMA estimators land:
+        # mental=context richness, spiritual=presence, conscious=consistency,
+        # anima=reciprocity. Physical is the real L1.1/L1.2 computation.
         snapshot = beo.compute_snapshot(
             connection,
             beo_id,
             planes={
-                "physical": measured["frequency"],
+                "physical": physical_adjusted,
                 "mental": measured["context_richness"],
                 "spiritual": 1.0 - measured["negative_space"],
                 "conscious": measured["consistency"],
@@ -1254,6 +1537,15 @@ def record_action(
         "feature_vector": feature_vector,
         "archetype_matches": matches,
         "conf_genesis": conf_genesis,
+        "physical_richness": physical_richness,
+        "physical_adjusted": physical_adjusted,
+        "manipulation_score": float(manipulation["score"]),
+        "manipulation_alerts": manipulation["alerts"],
+        "signal_selected": bool(selection["selected"]),
+        "selection_ratio": selection["ratio"],
+        "trajectory_anomaly": trajectory,
+        "conf_genesis_locked": conf_genesis_locked,
+        "information_conservation": conservation,
         "availability": {
             "coherence": "computed_from_local_action_features",
             "love_score": "computed_from_local_reciprocity_and_negative_space",
@@ -1399,9 +1691,19 @@ def profile_summary(connection, beo_id: str, viewer_user_id: str | None = None) 
     profile_matches = (
         archetype_matches(latest_action["features"]) if latest_action else []
     )
-    profile_conf_genesis = protocol.genesis_confidence(stats["depth"], GENESIS_LAMBDA)
+    latest_payload = (_prior_action_payloads(connection, beo_id, limit=1) or [{}])[-1]
+    trajectory_state = latest_payload.get("trajectory_anomaly")
+    conf_genesis_locked = bool(latest_payload.get("conf_genesis_locked", False))
+    stored_conf_genesis = latest_payload.get("conf_genesis")
+    if conf_genesis_locked and isinstance(stored_conf_genesis, (int, float)) and not isinstance(stored_conf_genesis, bool):
+        profile_conf_genesis = float(stored_conf_genesis)
+    else:
+        profile_conf_genesis = protocol.genesis_confidence(stats["depth"], GENESIS_LAMBDA)
     profile_data = dict(profile) if profile else None
     grow = {
+        "trajectory_anomaly": trajectory_state,
+        "conf_genesis_locked": conf_genesis_locked,
+        "information_conservation": latest_payload.get("information_conservation"),
         "entropy": snapshot.get("entropy") if snapshot else None,
         "negative_space": stats["negative_space"],
         "brt_phase": (

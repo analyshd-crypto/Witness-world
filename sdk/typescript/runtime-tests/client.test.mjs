@@ -375,3 +375,41 @@ test("payment SDK uses hosted checkout, payout confirmation, and verified return
     assert.equal(new Headers(observed[index].init.headers).get("x-csrf-token"), "payment-csrf");
   }
 });
+
+test("readings and validator methods use the documented routes", async () => {
+  const observed = [];
+  const replies = [
+    [{ reading_id: "rdg_1", kind: "liquidity", score: 0.288, digest_verified: true }],
+    { reading_id: "rdg_2", kind: "rhythm", score: null, digest_verified: true },
+    { active_count: 1, continent_count: 1, hhi: 10000 },
+  ];
+  const client = createWitnessWorldClient({
+    csrfToken: () => "reading-csrf",
+    fetchImpl: async (input, init) => {
+      observed.push({ url: String(input), init });
+      return new Response(JSON.stringify(replies.shift()), { status: init.method === "POST" ? 201 : 200 });
+    },
+  });
+  const listed = await client.beoReadings("beo_demo", { kind: "liquidity", limit: 10 });
+  const created = await client.recordReading("beo_demo", {
+    kind: "rhythm",
+    inputs: { timestamp: 1700000000 },
+    note: "clock",
+  });
+  const network = await client.validators();
+  assert.equal(listed[0].reading_id, "rdg_1");
+  assert.equal(created.kind, "rhythm");
+  assert.equal(network.active_count, 1);
+  assert.deepEqual(observed.map(({ url, init }) => [url, init.method]), [
+    ["/api/beo/beo_demo/readings?kind=liquidity&limit=10", "GET"],
+    ["/api/beo/beo_demo/readings", "POST"],
+    ["/api/validators", "GET"],
+  ]);
+  assert.equal(observed[0].init.headers.get?.("x-csrf-token") ?? new Headers(observed[0].init.headers).get("x-csrf-token"), null);
+  assert.equal(new Headers(observed[1].init.headers).get("x-csrf-token"), "reading-csrf");
+  assert.deepEqual(JSON.parse(observed[1].init.body), {
+    kind: "rhythm",
+    inputs: { timestamp: 1700000000 },
+    note: "clock",
+  });
+});

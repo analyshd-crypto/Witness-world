@@ -104,6 +104,37 @@ is explicit, and money movement requires the configured provider path.
   → health ok, getSignal SILENCE candidate, verifySignal executed,
   subscribe received 1 update in 5s, clean exit.
 
+## Post-phase rebuild pass (TRION levels onto Witness World actions)
+
+- [x] **L0.4 / L2.7 wired into action ingestion.** Every `record_action` carries
+  `information_conservation` (local balance) and `trajectory_anomaly` (local
+  action-vector divergence against the matched archetype prototype with the
+  BEO's own prior history as baseline; needs ≥3 priors before a candidate).
+  A candidate locks local `conf_genesis` growth for review. Profile Grow data
+  and `GET /api/beo/{beo_id}` expose both fields.
+- [x] **L1.1 in the Rust core.** Added `trion_shannon_entropy` and
+  `trion_physical_richness` C ABI exports plus golden-vector tests (5/5 Rust
+  tests pass); the native DLL and WASM were rebuilt. Action Φ uses the native
+  function with an identical Python fallback.
+- [x] **L4 validator API wired.** `GET/POST /api/validators`,
+  `POST /api/validators/attest`, finality, incident list/create, dispute
+  filing and admin resolution. Attestations verify Ed25519 signatures over a
+  recorded Akashic checkpoint root. Governance INIT checks now read validator
+  count and continent coverage from the local registry.
+- [x] **L6–L9 readings persisted.** `backend/readings.py` writes explicit
+  readings as append-only Akashic entries (`reading.<kind>`) with a payload
+  digest; `GET/POST /api/beo/{beo_id}/readings`; profile carries latest
+  reading per kind. All values stay `caller_supplied_unverified`.
+- [x] **TypeScript SDK.** Added `beoReadings`, `recordReading`, `validators`;
+  SDK `tsc` passes and runtime tests 15/15.
+- [x] **Checks.** New suites `tests/test_readings.py` (3) and
+  `tests/test_rebuild_levels.py` (3) pass; focused economy/routes/Rust tests
+  pass; full Python suite run after these changes.
+- External/unavailable items are listed in `docs/TRION_REBUILD_ARCHITECTURE.md`:
+  address clustering (L0.2), validated fitness inputs (L0.6), ANIMA crawler
+  (L3), distributed BFT network and staking contracts (L4), calibrated
+  ecological/sovereign data (L6–L9), and formal proofs.
+
 ## App currently running
 
 `http://127.0.0.1:8000` (loopback; started via `start-background.ps1`).

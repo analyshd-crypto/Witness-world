@@ -89,6 +89,11 @@ def main() -> int:
             str(record.get("archetype_matches")),
         )
         check("feature vector stored", len(record.get("feature_vector", [])) == 9)
+        check(
+            "physical richness wired",
+            "physical_adjusted" in record and "signal_selected" in record,
+            str(record.get("physical_adjusted")),
+        )
         check("genomic generation >= 1", int(record["genomic_generation"]) >= 1, str(record["genomic_generation"]))
 
         profile = client.get(f"/api/beo/{beo_id}")

@@ -116,7 +116,7 @@ This is a working local end-user app backed by TimescaleDB. It is not a publicly
 - `/api/connections`, `/api/connections/requests`, `/api/entities`, `/api/world/timeline`, `/api/commons`, `/api/notifications`
 - `/api/feed` (filters: `archetype`, `min_depth`, `min_coherence`, `domain`, `entity_kind`), `/api/actions`, `/api/beo/directory` (same profile filters), `/api/beo/{beo_id}`, `/api/beo/{beo_id}/connections` (filters: `entity_kind`, `archetype`, `domain`), `/api/beo/{beo_id}/eligibility`, `/api/beo/{beo_id}/invest`, `/api/beo/{beo_id}/investments`, `/api/love`
 - `/api/akashic/status`, `/api/akashic/entries`, `/api/akashic/verify`
-- `/api/security/{beo_id}`, `/api/security/{beo_id}/rotate` (rotate requires an authenticated session and CSRF token)
+- `/api/beo/{beo_id}/readings` (explicit L6–L9 readings with Akashic digests; write requires ownership and CSRF token), `/api/validators*` (local validator registry, attestations, finality, incidents and disputes)
 - `/api/ussd` (form webhook), `/api/ussd/simulate`
 - `/api/protocol/catalog` (operation input contracts), `/api/protocol/calculate`, `/api/protocol/history` (account-authenticated research interface; also exposed through the typed TypeScript SDK)
 - `/api/integrations/evm/status` (account-authenticated; disabled until operator configuration)

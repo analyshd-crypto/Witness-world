@@ -43,9 +43,11 @@ from . import living_security
 from . import media_storage
 from . import payments
 from . import protocol
+from . import readings
 from . import rust_integrity
 from . import signal_processing
 from . import ussd
+from . import validators
 from .database import DB_PATH, DATABASE_KIND, IS_TIMESCALE, db, media_storage_write_lock
 from .security import PASSWORD_MIN_LENGTH, new_token, password_hash, password_matches, token_digest, validate_new_password
 
@@ -1613,6 +1615,56 @@ class ActionInput(BaseModel):
     source: Literal["web", "ussd", "android", "api", "system"] = "web"
     evidence_uri: str | None = Field(default=None, max_length=1000)
     is_public: bool = True
+
+
+class ReadingInput(BaseModel):
+    kind: Literal[
+        "biological_capital", "liquidity", "energy", "sovereign", "species", "rhythm"
+    ]
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    note: str = Field(default="", max_length=500)
+    is_public: bool = True
+
+
+class ValidatorRegistrationInput(BaseModel):
+    display_name: str = Field(min_length=2, max_length=120)
+    public_key_hex: str = Field(min_length=64, max_length=64)
+    stake: float = Field(ge=0)
+    continent: str = Field(min_length=1, max_length=40)
+    region: str = Field(min_length=1, max_length=80)
+    jurisdiction: str = Field(min_length=1, max_length=80)
+    endpoint: str = Field(default="", max_length=200)
+
+
+class ValidatorAttestationInput(BaseModel):
+    validator_id: str = Field(min_length=5, max_length=80)
+    checkpoint_root: str = Field(min_length=64, max_length=64)
+    signature_hex: str = Field(min_length=128, max_length=128)
+    signed_at: str = Field(min_length=10, max_length=64)
+
+
+class ValidatorIncidentInput(BaseModel):
+    validator_id: str = Field(min_length=5, max_length=80)
+    condition: Literal[
+        "COORDINATED_ATTACK_CONFIRMED",
+        "SUSTAINED_LOW_ACCURACY",
+        "HARDWARE_SECURITY_FAILURE",
+        "UPTIME_FAILURE",
+        "SYBIL_CLUSTER_CONFIRMED",
+    ]
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    below_threshold_days: float = Field(default=0.0, ge=0)
+    uptime_shortfall_days: float = Field(default=0.0, ge=0)
+
+
+class DisputeInput(BaseModel):
+    bond: float = Field(gt=0)
+    reviewers: list[str] = Field(default_factory=list, max_length=20)
+
+
+class DisputeResolutionInput(BaseModel):
+    outcome: Literal["upheld", "rejected"]
+    reviewers: list[str] = Field(default_factory=list, max_length=20)
 
 
 class EvidenceInput(BaseModel):
@@ -4001,12 +4053,79 @@ def beo_profile(beo_id: str, request: Request):
     user = request_user(request)
     with db() as connection:
         try:
-            return action_economy.profile_summary(
+            summary = action_economy.profile_summary(
                 connection, beo_id, viewer_user_id=user["id"] if user else None
             )
+            owner_row = connection.execute(
+                "SELECT owner_id FROM entities WHERE beo_id=? ORDER BY is_profile DESC, created_at ASC LIMIT 1",
+                (beo_id,),
+            ).fetchone()
+            include_private = bool(
+                user is not None and owner_row is not None and owner_row["owner_id"] == user["id"]
+            )
+            summary["readings"] = readings.latest_readings(
+                connection, beo_id, include_private=include_private
+            )
+            return summary
         except PermissionError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/beo/{beo_id}/readings")
+def beo_readings(
+    beo_id: str,
+    request: Request,
+    kind: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    user = request_user(request)
+    with db() as connection:
+        try:
+            entity = beo_registry.get_entity(connection, beo_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if entity is None:
+            raise HTTPException(status_code=404, detail="The BEO does not exist.")
+        is_owner = bool(user is not None and entity.get("owner_id") == user["id"])
+        if entity["visibility"] != "public" and not is_owner:
+            raise HTTPException(status_code=404, detail="BEO profile not found.")
+        try:
+            return readings.list_readings(
+                connection, beo_id, kind=kind, limit=limit, include_private=is_owner
+            )
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/beo/{beo_id}/readings", status_code=201)
+def create_reading(
+    beo_id: str,
+    payload: ReadingInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    with db() as connection:
+        entity = connection.execute(
+            "SELECT beo_id,owner_id FROM entities WHERE beo_id=? ORDER BY is_profile DESC, created_at ASC LIMIT 1",
+            (beo_id,),
+        ).fetchone()
+        if entity is None:
+            raise HTTPException(status_code=404, detail="The BEO does not exist.")
+        if entity["owner_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="You can only record readings for your own BEO.")
+        try:
+            return readings.record_reading(
+                connection,
+                beo_id,
+                payload.kind,
+                payload.inputs,
+                actor_id=user["id"],
+                note=payload.note,
+                is_public=payload.is_public,
+            )
+        except (ValueError, TypeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
@@ -4060,6 +4179,22 @@ def invest_in_beo(beo_id: str, payload: InvestmentInput, user: dict = Depends(re
     return record
 
 
+@app.get("/api/beo/{beo_id}/behavioral-hashes")
+def beo_behavioral_hashes(beo_id: str, limit: int = Query(default=100, ge=1, le=200)):
+    with db() as connection:
+        try:
+            items = action_economy.behavioral_hashes_for(connection, beo_id, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "beo_id": beo_id,
+        "count": len(items),
+        "all_verified": all(item["verified"] for item in items),
+        "hashes": items,
+        "notice": "Behavioral Hashes are deterministic integrity digests stored in Akashic payloads; verification recomputes HashDNA from the stored event.",
+    }
+
+
 @app.get("/api/beo/{beo_id}/investments")
 def beo_investments(beo_id: str, request: Request, limit: int = Query(default=50, ge=1, le=100)):
     user = request_user(request)
@@ -4082,6 +4217,154 @@ def beo_investments(beo_id: str, request: Request, limit: int = Query(default=50
         except HTTPException:
             raise
         except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/validators")
+def validator_network_state():
+    with db() as connection:
+        try:
+            return validators.network_status(connection)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/validators", status_code=201)
+def register_validator_node(
+    payload: ValidatorRegistrationInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    with db() as connection:
+        try:
+            return validators.register_validator(
+                connection,
+                owner_user_id=user["id"],
+                display_name=payload.display_name,
+                public_key_hex=payload.public_key_hex,
+                stake=payload.stake,
+                continent=payload.continent,
+                region=payload.region,
+                jurisdiction=payload.jurisdiction,
+                endpoint=payload.endpoint,
+            )
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/validators/attest")
+def attest_checkpoint(
+    payload: ValidatorAttestationInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    with db() as connection:
+        validator = validators.get_validator(connection, payload.validator_id)
+        if validator is None:
+            raise HTTPException(status_code=404, detail="Unknown validator.")
+        if validator["owner_user_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Only the validator owner may attest.")
+        try:
+            return validators.attest(
+                connection,
+                validator_id=payload.validator_id,
+                checkpoint_root=payload.checkpoint_root,
+                signature_hex=payload.signature_hex,
+                signed_at=payload.signed_at,
+            )
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/validators/finality/{checkpoint_root}")
+def validator_finality(checkpoint_root: str):
+    root = checkpoint_root.strip().lower()
+    if len(root) != 64 or any(character not in "0123456789abcdef" for character in root):
+        raise HTTPException(status_code=422, detail="A 64-character checkpoint root is required.")
+    with db() as connection:
+        return validators.checkpoint_finality(connection, root)
+
+
+@app.post("/api/validators/incidents", status_code=201)
+def create_validator_incident(
+    payload: ValidatorIncidentInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only a local admin reviewer can register a slashing incident.")
+    with db() as connection:
+        try:
+            return validators.register_incident(
+                connection,
+                validator_id=payload.validator_id,
+                condition=payload.condition,
+                evidence=payload.evidence,
+                below_threshold_days=payload.below_threshold_days,
+                uptime_shortfall_days=payload.uptime_shortfall_days,
+            )
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/validators/incidents")
+def list_validator_incidents(
+    user: dict = Depends(require_user),
+    validator_id: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with db() as connection:
+        if user.get("role") == "admin":
+            return validators.list_incidents(connection, validator_id=validator_id, limit=limit)
+        own_rows = connection.execute(
+            "SELECT validator_id FROM validator_nodes WHERE owner_user_id=?", (user["id"],)
+        ).fetchall()
+        own_ids = {row["validator_id"] for row in own_rows}
+        if validator_id and validator_id not in own_ids:
+            raise HTTPException(status_code=403, detail="You can only view incidents for your own validators.")
+        incidents = validators.list_incidents(connection, validator_id=validator_id, limit=200)
+        return [item for item in incidents if item["validator_id"] in own_ids][:limit]
+
+
+@app.post("/api/validators/incidents/{incident_id}/dispute", status_code=201)
+def create_validator_dispute(
+    incident_id: str,
+    payload: DisputeInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    with db() as connection:
+        try:
+            return validators.file_dispute(
+                connection,
+                incident_id=incident_id,
+                owner_user_id=user["id"],
+                bond=payload.bond,
+                reviewers=payload.reviewers,
+            )
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/validators/disputes/{dispute_id}/resolve")
+def resolve_validator_dispute(
+    dispute_id: str,
+    payload: DisputeResolutionInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only a local admin reviewer can resolve a dispute.")
+    with db() as connection:
+        try:
+            return validators.resolve_dispute(
+                connection,
+                dispute_id=dispute_id,
+                reviewer_user_id=user["id"],
+                outcome=payload.outcome,
+                reviewers=payload.reviewers or [user["username"]],
+            )
+        except (ValueError, TypeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
@@ -4172,14 +4455,12 @@ def falsifiability_registry():
 def governance_status():
     with db() as connection:
         try:
-            validator_count = int(
-                connection.execute(
-                    "SELECT COUNT(DISTINCT validator_id) AS n FROM validator_attestations"
-                ).fetchone()["n"]
-                or 0
-            )
+            network = validators.network_status(connection)
+            validator_count = int(network["active_count"])
+            continent_count = int(network["continent_count"])
         except Exception:
             validator_count = 0
+            continent_count = 0
         love_totals = connection.execute(
             "SELECT COALESCE(SUM(amount_units),0) AS gross FROM beo_investments"
         ).fetchone()
@@ -4191,7 +4472,7 @@ def governance_status():
     gratitude = protocol.gratitude_ratio(given_units, gross_units)
     init_checks = {
         "validators_ge_100": {"value": validator_count, "meets": validator_count >= 100},
-        "continents_ge_4": {"value": None, "meets": None, "status": "unavailable_no_geo_registry"},
+        "continents_ge_4": {"value": continent_count, "meets": continent_count >= 4},
         "akashic_depth_ge_minimum": {"value": None, "meets": None, "status": "unavailable_no_d_minimum_registry"},
         "chains_indexed_ge_3": {"value": 1 if EVM_INDEXER is not None else 0, "meets": False},
         "sec_bootstrapped": {"value": False, "meets": False},
