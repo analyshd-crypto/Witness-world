@@ -42,6 +42,10 @@ ASSET_WEIGHTS: dict[str, dict[str, float]] = {
 }
 PLANE_NAMES = ("physical", "mental", "spiritual", "conscious", "anima")
 EVENT_TYPES = tuple("TRANSFER SWAP LIQUIDITY STAKE UNSTAKE GOVERNANCE PROPOSAL BORROW REPAY LIQUIDATE BRIDGE DEPLOY UPGRADE MINT BURN ORACLE_UPDATE MEV_CAPTURE FLASH_LOAN AIRDROP CLAIM".split())
+# Witness World application event types (build prompt §4.1): same BH table,
+# marked origin=APP in payloads so protocol purity stays auditable.
+APP_EVENT_TYPES = ("CREATE", "WITNESS", "INVEST", "CONNECT", "FUND", "ATTEST", "SENSOR_READING", "ANNOTATE")
+ALL_EVENT_TYPES = EVENT_TYPES + APP_EVENT_TYPES
 RESURRECTION_KAPPA = {"ABANDONED": .008, "HIBERNATION": .003, "MIGRATION": 0.0, "REGULATORY_PAUSE": .001, "EXPLOIT_RECOVERY": .005}
 
 
@@ -97,8 +101,8 @@ def behavioral_hash(event: Mapping[str, Any]) -> dict[str, str]:
     missing = [key for key in required if key not in event]
     if missing:
         raise ValueError("Missing behavioral-hash fields: " + ", ".join(missing))
-    if event["event_type"] not in EVENT_TYPES:
-        raise ValueError("event_type must be one of the protocol's 20 listed types.")
+    if event["event_type"] not in ALL_EVENT_TYPES:
+        raise ValueError("event_type must be one of the protocol's 20 types or the APP extensions.")
     normalized = dict(event)
     normalized["magnitude_normalized"] = _bounded(event["magnitude_normalized"])
     payload = canonical_json({key: normalized[key] for key in required})

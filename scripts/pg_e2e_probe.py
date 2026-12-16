@@ -87,6 +87,10 @@ def main() -> int:
         check("record action (beo_actions + snapshot)", action.status_code == 201, action.text[:300])
         if action.status_code == 201:
             check("action depth credited", float(action.json()["depth_delta"]) > 0)
+            check(
+                "action behavioral hash",
+                len(action.json().get("behavioral_hash", {}).get("sense", "")) == 64,
+            )
 
         profile = client.get(f"/api/beo/{beo_id}")
         check("beo profile", profile.status_code == 200 and profile.json()["snapshot"] is not None)

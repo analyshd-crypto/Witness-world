@@ -77,6 +77,18 @@ def main() -> int:
         check("coherence computed", 0.0 < float(record["coherence"]) <= 1.0, str(record["coherence"]))
         check("depth credited", float(record["depth_delta"]) > 0.0, str(record["depth_delta"]))
         check("archetype assigned", bool(record["archetype"]), str(record["archetype"]))
+        check(
+            "behavioral hash present",
+            len(record.get("behavioral_hash", {}).get("sense", "")) == 64,
+        )
+        check(
+            "archetype matches ranked",
+            bool(record.get("archetype_matches"))
+            and record["archetype_matches"][0]["similarity"]
+            >= record["archetype_matches"][-1]["similarity"],
+            str(record.get("archetype_matches")),
+        )
+        check("feature vector stored", len(record.get("feature_vector", [])) == 9)
         check("genomic generation >= 1", int(record["genomic_generation"]) >= 1, str(record["genomic_generation"]))
 
         profile = client.get(f"/api/beo/{beo_id}")

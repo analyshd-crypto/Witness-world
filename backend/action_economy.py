@@ -21,6 +21,7 @@ import re
 import secrets
 import statistics
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Mapping
 
 from . import akashic, akashic_store, beo, living_security, protocol
@@ -47,6 +48,80 @@ ARCHETYPE_NAMES = (
     "Healer",
     "Explorer",
 )
+def _load_archetype_vectors() -> dict[str, list[float]]:
+    path = Path(__file__).with_name("archetype_vectors.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    vectors = data.get("vectors", {})
+    return {
+        str(name): [float(value) for value in vector]
+        for name, vector in vectors.items()
+        if isinstance(vector, list) and len(vector) == len(FEATURE_NAMES)
+    }
+
+
+ARCHETYPE_VECTORS = _load_archetype_vectors()
+GENESIS_LAMBDA = 0.02
+
+
+def archetype_matches(
+    features: Mapping[str, Any], top: int = 3
+) -> list[dict[str, Any]]:
+    """L2.2 cosine similarity of a measured 9-feature vector vs the library."""
+    if not ARCHETYPE_VECTORS:
+        return []
+    vector = [float(features[name]) for name in FEATURE_NAMES]
+    scored = [
+        {
+            "archetype": name,
+            "similarity": round(protocol.cosine_similarity(vector, prototype), 6),
+        }
+        for name, prototype in ARCHETYPE_VECTORS.items()
+    ]
+    scored.sort(key=lambda item: (-item["similarity"], item["archetype"]))
+    return scored[: max(1, min(int(top), len(scored)))]
+
+
+def _behavioral_hash_for_action(
+    connection,
+    *,
+    beo_id: str,
+    action_type: str,
+    measured: Mapping[str, Any],
+    information_gain: float,
+    creation_id: str | None,
+    source: str,
+    happened_at: str,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """L0.1 BH for one witnessed action, committed to its feature vector."""
+    max_gain_row = connection.execute(
+        "SELECT COALESCE(MAX(information_gain),0) AS mg FROM beo_actions WHERE beo_id=?",
+        (beo_id,),
+    ).fetchone()
+    baseline = max(5.0, float(max_gain_row["mg"] or 0.0))
+    head = connection.execute(
+        "SELECT chain_hash FROM akashic_entries ORDER BY sequence DESC LIMIT 1"
+    ).fetchone()
+    event = {
+        "entity_id": beo_id,
+        "event_type": "WITNESS" if action_type == "witness" else "CREATE",
+        "magnitude_normalized": protocol.normalized_magnitude(information_gain, baseline),
+        "context": {
+            "action_type": action_type,
+            "creation_id": creation_id,
+            "source": source,
+            "features": dict(measured),
+            "origin": "APP",
+        },
+        "timestamp": happened_at,
+        "chain_id": "witness-world-v1",
+        "block_hash": head["chain_hash"] if head else "GENESIS",
+    }
+    return event, protocol.behavioral_hash(event)
+
+
 ACTION_TYPES: dict[str, dict[str, Any]] = {
     "observe": {"label": "Observe", "gain": 0.72, "cost": 0.14, "love": 0.45},
     "document": {"label": "Document", "gain": 1.05, "cost": 0.22, "love": 0.50},
@@ -998,6 +1073,21 @@ def record_action(
     archetype = _archetype(measured, action_type, coherence, love)
     signal_type = _signal_type(coherence, depth_delta, love)
     brt_phase = _brt_phase(now)
+    bh_event, behavioral_hash = _behavioral_hash_for_action(
+        connection,
+        beo_id=beo_id,
+        action_type=action_type,
+        measured=measured,
+        information_gain=information_gain,
+        creation_id=creation_id,
+        source=source,
+        happened_at=happened_at,
+    )
+    feature_vector = [measured[name] for name in FEATURE_NAMES]
+    matches = archetype_matches(measured)
+    conf_genesis = protocol.genesis_confidence(
+        _profile_stats(connection, beo_id)["depth"] + depth_delta, GENESIS_LAMBDA
+    )
     payload = {
         "action_id": action_id,
         "beo_id": beo_id,
@@ -1016,6 +1106,11 @@ def record_action(
         "source": source,
         "evidence_uri": evidence_uri,
         "genomic_generation": key["generation"],
+        "behavioral_hash": behavioral_hash,
+        "behavioral_hash_event": bh_event,
+        "feature_vector": feature_vector,
+        "archetype_matches": matches,
+        "conf_genesis": conf_genesis,
     }
     entry = akashic_store.append_entry(
         connection,
@@ -1154,6 +1249,11 @@ def record_action(
         "is_public": bool(is_public),
         "snapshot": snapshot,
         "snapshot_status": "computed" if snapshot is not None else "unavailable_compute_failed",
+        "behavioral_hash": behavioral_hash,
+        "behavioral_hash_event": bh_event,
+        "feature_vector": feature_vector,
+        "archetype_matches": matches,
+        "conf_genesis": conf_genesis,
         "availability": {
             "coherence": "computed_from_local_action_features",
             "love_score": "computed_from_local_reciprocity_and_negative_space",
@@ -1296,6 +1396,10 @@ def profile_summary(connection, beo_id: str, viewer_user_id: str | None = None) 
     snapshot = beo.latest_snapshot(connection, beo_id)
     ledger = akashic_store.entry_counts(connection, beo_id)
     stats = _profile_stats(connection, beo_id)
+    profile_matches = (
+        archetype_matches(latest_action["features"]) if latest_action else []
+    )
+    profile_conf_genesis = protocol.genesis_confidence(stats["depth"], GENESIS_LAMBDA)
     profile_data = dict(profile) if profile else None
     grow = {
         "entropy": snapshot.get("entropy") if snapshot else None,
@@ -1336,6 +1440,8 @@ def profile_summary(connection, beo_id: str, viewer_user_id: str | None = None) 
         "ledger": ledger,
         "stats": stats,
         "grow": grow,
+        "archetype_matches": profile_matches,
+        "conf_genesis": profile_conf_genesis,
         "funding_eligibility": funding_eligibility(connection, beo_id),
         "automatic_policy": automatic_policy(connection, beo_id),
         "notice": (

@@ -51,6 +51,20 @@ class WitnessWorldEconomyTests(unittest.TestCase):
             self.assertIn("signal_type", record)
             self.assertIn("coherence", record)
             self.assertIn("depth_delta", record)
+            from backend import protocol
+
+            self.assertTrue(
+                protocol.verify_behavioral_hash(
+                    record["behavioral_hash_event"], record["behavioral_hash"]
+                )
+            )
+            self.assertEqual(len(record["behavioral_hash"]["sense"]), 64)
+            self.assertEqual(len(record["behavioral_hash"]["antisense"]), 64)
+            self.assertEqual(len(record["feature_vector"]), 9)
+            self.assertTrue(record["archetype_matches"])
+            similarities = [m["similarity"] for m in record["archetype_matches"]]
+            self.assertEqual(similarities, sorted(similarities, reverse=True))
+            self.assertGreaterEqual(record["conf_genesis"], 0.0)
             feed = action_economy.list_feed(connection, limit=10)
             self.assertEqual(len(feed), 1)
             self.assertEqual(feed[0]["action_type"], "observe")

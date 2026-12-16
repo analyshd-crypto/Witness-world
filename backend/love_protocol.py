@@ -309,6 +309,24 @@ def record_investment(
         )
     profile = _profile(connection, beo_id)
     moat_before = float(profile.get("moat_factor") or 0.0)
+    head_row = connection.execute(
+        "SELECT chain_hash FROM akashic_entries ORDER BY sequence DESC LIMIT 1"
+    ).fetchone()
+    bh_event = {
+        "entity_id": beo_id,
+        "event_type": "INVEST",
+        "magnitude_normalized": protocol.normalized_magnitude(float(amount_units), 1_000_000.0),
+        "context": {
+            "investment_id": investment_id,
+            "creation_id": creation_id,
+            "amount_units": amount_units,
+            "origin": "APP",
+        },
+        "timestamp": at,
+        "chain_id": "witness-world-v1",
+        "block_hash": head_row["chain_hash"] if head_row else "GENESIS",
+    }
+    investment_bh = protocol.behavioral_hash(bh_event)
     entry = akashic_store.append_entry(
         connection,
         beo_id=beo_id,
@@ -326,6 +344,8 @@ def record_investment(
                 "falsifiability_units": int(split["falsifiability_cents"]),
             },
             "policy_version": POLICY_VERSION,
+            "behavioral_hash": investment_bh,
+            "behavioral_hash_event": bh_event,
         },
         information_gain=0.25,
         entropy_cost=0.02,
@@ -456,6 +476,7 @@ def record_investment(
         },
         "allocations": allocations,
         "pool_units": pool_units,
+        "behavioral_hash": investment_bh,
         "akashic_sequence": entry["sequence"],
         "moat_before": moat_before,
         "moat_after": float(moat_after["moat_factor"]) if moat_after else moat_before,

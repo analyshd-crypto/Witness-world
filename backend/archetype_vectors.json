@@ -1,0 +1,15 @@
+{
+  "version": "archetype-vectors-v1",
+  "feature_order": ["frequency", "diversity", "persistence", "reciprocity", "novelty", "consistency", "context_richness", "evidence_quality", "negative_space"],
+  "note": "Deterministic prototype feature vectors per local archetype (Appendix D fixture). Cosine similarity in action_economy.archetype_matches compares a measured 9-feature action vector against these prototypes. Values are local scoring conventions, not measurements of real-world people.",
+  "vectors": {
+    "Steward": [0.5, 0.5, 0.95, 0.7, 0.3, 0.85, 0.7, 0.6, 0.1],
+    "Builder": [0.8, 0.5, 0.75, 0.3, 0.4, 0.6, 0.5, 0.95, 0.15],
+    "Witness": [0.5, 0.4, 0.6, 0.5, 0.5, 0.95, 0.6, 0.9, 0.1],
+    "Weaver": [0.6, 0.95, 0.5, 0.9, 0.6, 0.5, 0.8, 0.4, 0.15],
+    "Teacher": [0.5, 0.6, 0.7, 0.6, 0.5, 0.7, 0.95, 0.85, 0.2],
+    "Guardian": [0.45, 0.4, 0.7, 0.5, 0.3, 0.9, 0.6, 0.95, 0.05],
+    "Healer": [0.45, 0.55, 0.65, 0.85, 0.35, 0.7, 0.9, 0.5, 0.1],
+    "Explorer": [0.85, 0.8, 0.45, 0.4, 1.0, 0.45, 0.6, 0.4, 0.25]
+  }
+}

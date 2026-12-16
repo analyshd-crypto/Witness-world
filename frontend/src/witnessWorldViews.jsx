@@ -245,6 +245,11 @@ export function BeoView() {
               </ul>
             </div>
           )}
+          {record.archetype_matches?.length > 0 && (
+            <p className="ww-muted">
+              Closest archetype matches: {record.archetype_matches.map((match) => `${match.archetype} ${Number(match.similarity).toFixed(2)}`).join(' · ')}
+            </p>
+          )}
           {record.snapshot?.plane_breakdown && (
             <div>
               <h4>Five-plane breakdown</h4>
