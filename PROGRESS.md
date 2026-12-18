@@ -180,6 +180,14 @@ is explicit, and money movement requires the configured provider path.
 - [x] **SDK and tests.** Added `creationComments`, `addComment`, `deleteComment`, `archetypes` SDK methods with runtime test coverage (17 tests pass); `tests/test_comments_archetypes.py` covers preview media, comments, notifications, permissions, private-creation rejection and the archetype catalog.
 - External/unavailable items remain as listed above. The seeded accounts, media and comments are local demo content, not real users, identity proof or scientific observations.
 
+## Pass 4 (varied media, northern Nigerian commons, pagination)
+
+- [x] **Varied media pool.** Added `scripts/fetch_demo_media.py`, which downloads 300 unique illustrative photos from Picsum (unique seeds) and four public sample video clips into `data/demo_media/` (ignored by git). The general demo keeps its 24-photo pool and four videos; the northern seed uses the new 300-photo pool and four clips.
+- [x] **Northern Nigerian commons seed.** Added `scripts/seed_nigerian_commons.py`: 70 fictional northern Nigerian accounts across 26 northern cities, 520 public works built from 60 northern commons problem templates (water, dry-season farming, grain storage, solar power, clinics, schools, sanitation, grazing corridors, roads, markets, crafts and local records), each with varied media (566 images, 26 videos), evidence on most records, 1,820 witnesses and 1,300 comments. All records use the real FastAPI routes. The script refuses fewer than 500 works and refuses to run twice.
+- [x] **Live data.** After reseeding with consistent neighbourhood names, the local database has 181 users (175 fictional demo accounts plus existing local accounts), 659 public work records, 2,408 witnesses and about 1,700 comments. The audit hash chain verifies and append-only triggers remain enabled.
+- [x] **Feed usability.** The overview and living-map pages now show 24/30 cards at a time with a **Show more** button. The work filter row adds quick filters **Nigeria commons** and **Northern Nigeria**.
+- [x] **Checks.** Frontend build passes; Python test suite, SDK typecheck/runtime tests, live API checks and browser checks cover the new northern works, media, pagination and filters.
+
 ## App currently running
 
 `http://127.0.0.1:8000` (loopback; started via `start-background.ps1`).
