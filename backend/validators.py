@@ -146,11 +146,11 @@ def get_validator(connection, validator_id: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def list_validators(connection, *, limit: int = 100) -> list[dict[str, Any]]:
+def list_validators(connection, *, limit: int = 200) -> list[dict[str, Any]]:
     rows = connection.execute(
         "SELECT validator_id,display_name,endpoint,stake,continent,region,jurisdiction,status,"
         "registered_at,last_attestation_at FROM validator_nodes ORDER BY registered_at ASC LIMIT ?",
-        (max(1, min(int(limit), 200)),),
+        (max(1, min(int(limit), 1000)),),
     ).fetchall()
     return [dict(row) for row in rows]
 
@@ -242,7 +242,7 @@ def checkpoint_finality(connection, checkpoint_root: str) -> dict[str, Any]:
 
 
 def network_status(connection) -> dict[str, Any]:
-    validators = list_validators(connection)
+    validators = list_validators(connection, limit=1000)
     stakes = [row["stake"] for row in validators if row["status"] == "active"]
     diversity = protocol.validator_diversity(stakes) if stakes else {"hhi": None, "hhi_basis": "no_validators"}
     tier = protocol.hhi_response_tier(diversity["hhi"])
@@ -302,8 +302,8 @@ def register_incident(
         "id": "inc_" + secrets.token_hex(12),
         "validator_id": validator_id,
         "condition": condition,
-        "slash_fraction": assessment["slash_fraction"],
-        "amount": assessment["slash_amount"],
+        "slash_fraction": assessment["proposed_rate"],
+        "amount": assessment["proposed_amount"],
         "evidence_json": json.dumps(evidence or {}, sort_keys=True, separators=(",", ":")),
         "status": "pending_dispute",
         "created_at": now.isoformat(timespec="microseconds"),
@@ -327,7 +327,28 @@ def register_incident(
         ),
     )
     incident["assessment"] = assessment
+    incident["incident_id"] = incident["id"]
     return incident
+
+
+def _serialize_incident(row: Any) -> dict[str, Any]:
+    item = dict(row)
+    try:
+        item["evidence"] = json.loads(item.pop("evidence_json", "{}") or "{}")
+    except (TypeError, ValueError):
+        item["evidence"] = {}
+    item["incident_id"] = item.get("id")
+    return item
+
+
+def _serialize_dispute(row: Any) -> dict[str, Any]:
+    item = dict(row)
+    try:
+        item["reviewers"] = json.loads(item.pop("reviewer_json", "[]") or "[]")
+    except (TypeError, ValueError):
+        item["reviewers"] = []
+    item["dispute_id"] = item.get("id")
+    return item
 
 
 def list_incidents(connection, *, validator_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
@@ -341,7 +362,37 @@ def list_incidents(connection, *, validator_id: str | None = None, limit: int = 
             "SELECT * FROM validator_incidents ORDER BY created_at DESC LIMIT ?",
             (max(1, min(int(limit), 100)),),
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [_serialize_incident(row) for row in rows]
+
+
+def list_disputes(
+    connection,
+    *,
+    incident_id: str | None = None,
+    validator_id: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    clauses: list[str] = []
+    parameters: list[Any] = []
+    if incident_id:
+        clauses.append("incident_id=?")
+        parameters.append(incident_id)
+    if validator_id:
+        clauses.append("validator_id=?")
+        parameters.append(validator_id)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    rows = connection.execute(
+        "SELECT * FROM validator_disputes" + where + " ORDER BY created_at DESC LIMIT ?",
+        (*parameters, max(1, min(int(limit), 100))),
+    ).fetchall()
+    return [_serialize_dispute(row) for row in rows]
+
+
+def get_dispute(connection, dispute_id: str) -> dict[str, Any] | None:
+    row = connection.execute(
+        "SELECT * FROM validator_disputes WHERE id=?", (dispute_id,)
+    ).fetchone()
+    return _serialize_dispute(row) if row else None
 
 
 def file_dispute(
@@ -391,6 +442,8 @@ def file_dispute(
             record["created_at"],
         ),
     )
+    record["dispute_id"] = record["id"]
+    record["reviewers"] = list(reviewers or [])
     return record
 
 

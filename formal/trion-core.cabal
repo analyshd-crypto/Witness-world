@@ -1,0 +1,12 @@
+cabal-version: 3.0
+name:                  trion-formal-models
+version:               0.1.0.0
+synopsis:              Pure Haskell models and invariants for TRION arithmetic
+license:               CC0-1.0
+build-type:            Simple
+
+library
+  hs-source-dirs:      .
+  exposed-modules:     Trion.Core, Trion.Invariants
+  build-depends:       base >= 4.14 && < 5
+  default-language:    Haskell2010

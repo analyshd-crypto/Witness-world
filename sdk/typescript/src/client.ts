@@ -617,6 +617,10 @@ export function createWitnessWorldClient(options: WitnessWorldClientOptions = {}
       return request<CreationMedia>(`/api/creations/${encodeURIComponent(creationId)}/media`, { method: "POST", body: form });
     },
     deleteMedia: (mediaId: string) => request<{ deleted: true; id: string }>(`/api/media/${encodeURIComponent(mediaId)}`, { method: "DELETE" }),
+    creationComments: (creationId: string) => request<unknown[]>(`/api/creations/${encodeURIComponent(creationId)}/comments`),
+    addComment: (creationId: string, body: string) => json<unknown>(`/api/creations/${encodeURIComponent(creationId)}/comments`, { body }),
+    deleteComment: (creationId: string, commentId: string) => request<{ deleted: true; id: string }>(`/api/creations/${encodeURIComponent(creationId)}/comments/${encodeURIComponent(commentId)}`, { method: "DELETE" }),
+    archetypes: () => request<unknown>("/api/archetypes"),
     witness: (creationId: string, note = "") => json<{ creation?: Creation; witnessed: true; already_recorded: boolean; event_hash?: string; message: string }>(`/api/creations/${encodeURIComponent(creationId)}/witness`, { note }),
     support: (creationId: string, payload: SupportIntentInput) => json<SupportCheckoutResult>(`/api/creations/${encodeURIComponent(creationId)}/support`, payload),
     paymentIntegrationStatus: () => request<{ provider: "paystack"; status: "ready" | "not_configured" | "misconfigured"; currency: string | null; hosted_checkout: boolean; verified_webhooks: boolean; creator_split: { creator_pct: number; commons_pct: number }; notice: string }>("/api/integrations/payments/status"),
@@ -697,9 +701,67 @@ export function createWitnessWorldClient(options: WitnessWorldClientOptions = {}
     },
     recordReading: (
       beoId: string,
-      payload: { kind: string; inputs: Record<string, unknown>; note?: string; is_public?: boolean }
+      payload: {
+        kind: string;
+        inputs: Record<string, unknown>;
+        note?: string;
+        is_public?: boolean;
+        calibration?: Record<string, unknown>;
+      }
     ) => json<unknown>(`/api/beo/${encodeURIComponent(beoId)}/readings`, payload),
+    beoTrajectoryAnomaly: (beoId: string) =>
+      request<unknown>(`/api/beo/${encodeURIComponent(beoId)}/trajectory-anomaly`),
+    reviewTrajectoryAnomaly: (beoId: string, payload: { decision: "clear" | "maintain"; note?: string }) =>
+      json<unknown>(`/api/beo/${encodeURIComponent(beoId)}/trajectory-anomaly/review`, payload),
+    beoFitness: (beoId: string) => request<unknown>(`/api/beo/${encodeURIComponent(beoId)}/fitness`),
+    recordFitnessOutcome: (beoId: string, payload: { predicted: number; realized: number; note?: string }) =>
+      json<unknown>(`/api/beo/${encodeURIComponent(beoId)}/fitness/outcomes`, payload),
+    beoAnima: (beoId: string) => request<unknown>(`/api/beo/${encodeURIComponent(beoId)}/anima`),
+    addAnimaDocuments: (beoId: string, documents: Record<string, unknown>[]) =>
+      json<unknown>(`/api/beo/${encodeURIComponent(beoId)}/anima/documents`, { documents }),
+    addAnimaSourceEvent: (beoId: string, payload: { source: string; event: string; note?: string }) =>
+      json<unknown>(`/api/beo/${encodeURIComponent(beoId)}/anima/source-events`, payload),
+    entityResolutionCluster: (addresses: Record<string, unknown>[]) =>
+      json<unknown>("/api/entity-resolution/cluster", { addresses }),
+    readingSources: () => request<unknown>("/api/readings/sources"),
     validators: () => request<unknown>("/api/validators"),
+    registerValidator: (payload: {
+      display_name: string;
+      public_key_hex: string;
+      stake: number;
+      continent: string;
+      region: string;
+      jurisdiction: string;
+      endpoint?: string;
+    }) => json<unknown>("/api/validators", payload),
+    validatorConsensusRound: (payload: Record<string, unknown>) =>
+      json<unknown>("/api/validators/consensus", payload),
+    validatorIncidents: (filters: { validator_id?: string; limit?: number } = {}) => {
+      const query = new URLSearchParams();
+      if (filters.validator_id) query.set("validator_id", filters.validator_id);
+      if (filters.limit) query.set("limit", String(filters.limit));
+      const suffix = query.size ? `?${query.toString()}` : "";
+      return request<unknown[]>(`/api/validators/incidents${suffix}`);
+    },
+    validatorDisputes: (filters: { incident_id?: string; validator_id?: string; limit?: number } = {}) => {
+      const query = new URLSearchParams();
+      if (filters.incident_id) query.set("incident_id", filters.incident_id);
+      if (filters.validator_id) query.set("validator_id", filters.validator_id);
+      if (filters.limit) query.set("limit", String(filters.limit));
+      const suffix = query.size ? `?${query.toString()}` : "";
+      return request<unknown[]>(`/api/validators/disputes${suffix}`);
+    },
+    createValidatorIncident: (payload: {
+      validator_id: string;
+      condition: string;
+      evidence?: Record<string, unknown>;
+      below_threshold_days?: number;
+      uptime_shortfall_days?: number;
+    }) => json<unknown>("/api/validators/incidents", payload),
+    disputeValidatorIncident: (incidentId: string, payload: { bond: number; reviewers?: string[] }) =>
+      json<unknown>(`/api/validators/incidents/${encodeURIComponent(incidentId)}/dispute`, payload),
+    resolveValidatorDispute: (disputeId: string, payload: { outcome: "upheld" | "rejected"; reviewers?: string[] }) =>
+      json<unknown>(`/api/validators/disputes/${encodeURIComponent(disputeId)}/resolve`, payload),
     loveSummary: () => request<unknown>("/api/love"),
     falsifiability: () => request<unknown>("/api/falsifiability"),
     governance: () => request<unknown>("/api/governance"),

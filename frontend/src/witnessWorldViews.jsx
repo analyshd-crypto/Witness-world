@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createWitnessWorldClient } from '../../sdk/typescript/src/index.ts';
-import { Heart, ShieldCheck, Smartphone } from 'lucide-react';
+import { Activity, Heart, ShieldCheck, Smartphone } from 'lucide-react';
 
 const client = createWitnessWorldClient();
 
@@ -135,9 +135,12 @@ export function WitnessFeedView() {
   );
 }
 
-export function BeoView() {
+export function BeoView({ auth }) {
   const [filters, setFilters] = useState({ archetype: '', entity_kind: '', min_depth: '', min_coherence: '' });
   const [limit, setLimit] = useState(60);
+  const [reviewNote, setReviewNote] = useState('');
+  const [reviewMessage, setReviewMessage] = useState(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
   const directory = useFetch(
     () => client.beoDirectory({
       limit,
@@ -160,6 +163,25 @@ export function BeoView() {
   const grow = record?.grow || {};
   const latest = record?.latest_action || {};
   const latestFeatures = latest.features || grow.latest_features || {};
+  const reviewLock = async (decision) => {
+    if (!selected) return;
+    setReviewBusy(true);
+    setReviewMessage(null);
+    try {
+      const result = await client.reviewTrajectoryAnomaly(selected, { decision, note: reviewNote });
+      setReviewMessage(
+        result.lock_cleared
+          ? `Lock cleared. conf_genesis is ${Number(result.conf_genesis || 0).toFixed(4)} and can grow again.`
+          : `Lock maintained at conf_genesis ${Number(result.conf_genesis || 0).toFixed(4)}.`
+      );
+      setReviewNote('');
+      profile.reload();
+    } catch (err) {
+      setReviewMessage(err.message || String(err));
+    } finally {
+      setReviewBusy(false);
+    }
+  };
   return (
     <section className="ww-section">
       <div className="ww-section-heading">
@@ -195,7 +217,8 @@ export function BeoView() {
       {!directory.loading && !directory.error && items.length ? (
         <div className="ww-feed-grid">
           {items.map((item) => (
-            <button key={item.beo_id} className="ww-work-card" onClick={() => setSelected(item.beo_id)}>
+            <button key={item.beo_id} className="ww-beo-card-row" onClick={() => setSelected(item.beo_id)}>
+              {ARCHETYPES.includes(item.archetype) && <img className="ww-beo-thumb" src={`/assets/archetypes/${String(item.archetype).toLowerCase()}.jpg`} alt="" decoding="async" />}
               <b>{item.display_name}</b>
               <p>{item.archetype || 'Unclassified'} · {item.action_count || 0} actions</p>
               <p className="ww-muted">
@@ -228,8 +251,59 @@ export function BeoView() {
             <span>BRT phase <b>{grow.brt_phase || 'n/a'}</b></span>
             <span>Archetype <b>{latest.archetype || record.profile?.archetype || 'unclassified'}</b></span>
             <span>Funded units <b>{grow.funded_units ?? record.profile?.funded_units ?? 0}</b></span>
+            <span>conf_genesis <b>{Number(record.conf_genesis || 0).toFixed(4)}</b></span>
             <span>Genomic <b>{grow.genomic_signature ? `${String(grow.genomic_signature).slice(0, 12)}...` : 'n/a'}</b></span>
           </div>
+          {(grow.trajectory_anomaly || grow.trajectory_review) && (
+            <div className="ww-panel">
+              <h4>Trajectory anomaly review lock</h4>
+              <p>
+                Status: <b>{grow.trajectory_anomaly?.status || 'no action history'}</b>
+                {' · '}conf_genesis lock: <b>{grow.conf_genesis_locked ? 'locked for review' : 'clear'}</b>
+              </p>
+              {grow.trajectory_anomaly?.kl_divergence != null && (
+                <p className="ww-muted">
+                  KL divergence {Number(grow.trajectory_anomaly.kl_divergence).toFixed(4)}
+                  {grow.trajectory_anomaly.threshold != null ? ` · threshold ${Number(grow.trajectory_anomaly.threshold).toFixed(4)}` : ''}
+                  {grow.trajectory_anomaly.matched_archetype ? ` · matched ${grow.trajectory_anomaly.matched_archetype}` : ''}
+                  {' · '}A candidate is a review flag only, not a misconduct finding.
+                </p>
+              )}
+              {grow.trajectory_review && (
+                <p className="ww-muted">
+                  Latest owner review: <b>{grow.trajectory_review.decision}</b>
+                  {grow.trajectory_review.reviewed_at ? ` at ${String(grow.trajectory_review.reviewed_at).slice(0, 19)}` : ''}
+                  {grow.trajectory_review.note ? ` — ${grow.trajectory_review.note}` : ''}
+                </p>
+              )}
+              {grow.conf_genesis_locked && (auth?.authenticated ? (
+                <div className="ww-form">
+                  <label>Owner review note
+                    <textarea rows="2" maxLength="500" value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Why should conf_genesis growth resume or stay locked?" />
+                  </label>
+                  <div>
+                    <button type="button" className="ww-button" disabled={reviewBusy} onClick={() => reviewLock('clear')}>{reviewBusy ? 'Recording...' : 'Clear lock'}</button>{' '}
+                    <button type="button" className="ww-button" disabled={reviewBusy} onClick={() => reviewLock('maintain')}>Maintain lock</button>
+                  </div>
+                </div>
+              ) : (
+                <p className="ww-muted">Sign in as the BEO owner to review this lock.</p>
+              ))}
+              {reviewMessage && <p className="ww-muted">{reviewMessage}</p>}
+            </div>
+          )}
+          {record.readings && Object.keys(record.readings).length > 0 && (
+            <div>
+              <h4>Latest explicit L6–L9 readings</h4>
+              {Object.entries(record.readings).map(([kind, item]) => (
+                <p key={kind} className="ww-muted">
+                  {item?.label || kind}: {item?.score == null ? 'no scalar score' : Number(item.score).toFixed(4)}
+                  {' · '}{item?.availability || 'unverified'}
+                  {item?.calibration ? ` · local calibration ${item.calibration.status}` : ''}
+                </p>
+              ))}
+            </div>
+          )}
           <p className="ww-muted">
             Provenance: {grow.provenance_digest ? <code>{String(grow.provenance_digest).slice(0, 16)}...</code> : 'not recorded'}
             {' · '}Reflexivity: {grow.reflexivity_flag ? 'flagged' : grow.reflexivity_availability === 'caller_supplied_unvalidated' ? 'not flagged in latest snapshot' : 'not assessed'}
@@ -552,6 +626,320 @@ export function SecurityView({ beoId }) {
         <button type="button" className="ww-button" onClick={verifyAkashic}>Verify chain</button>
         {akashicMessage && <p className="ww-muted">{akashicMessage}</p>}
       </div>
+    </section>
+  );
+}
+
+const INCIDENT_CONDITIONS = [
+  ['UPTIME_FAILURE', 'Uptime failure'],
+  ['SUSTAINED_LOW_ACCURACY', 'Sustained low accuracy'],
+  ['HARDWARE_SECURITY_FAILURE', 'Hardware security failure'],
+  ['SYBIL_CLUSTER_CONFIRMED', 'Sybil cluster confirmed'],
+  ['COORDINATED_ATTACK_CONFIRMED', 'Coordinated attack confirmed'],
+];
+
+export function ValidatorsView({ auth, onAskAuth }) {
+  const network = useFetch(() => client.validators(), []);
+  const signedIn = Boolean(auth?.authenticated);
+  const incidents = useFetch(() => (signedIn ? client.validatorIncidents() : Promise.resolve([])), [signedIn, auth?.user?.id]);
+  const disputes = useFetch(() => (signedIn ? client.validatorDisputes() : Promise.resolve([])), [signedIn, auth?.user?.id]);
+  const [registerForm, setRegisterForm] = useState({ display_name: '', public_key_hex: '', stake: '100', continent: 'AF', region: 'West Africa', jurisdiction: 'NG', endpoint: '' });
+  const [incidentForm, setIncidentForm] = useState({ validator_id: '', condition: 'UPTIME_FAILURE', below_threshold_days: '0', uptime_shortfall_days: '10', note: '' });
+  const [disputeForm, setDisputeForm] = useState({ incident_id: '', bond: '5', reviewers: '' });
+  const [resolveForm, setResolveForm] = useState({ dispute_id: '', outcome: 'upheld', reviewers: '' });
+  const [message, setMessage] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (action) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await action();
+      setMessage(result);
+      network.reload();
+      incidents.reload();
+      disputes.reload();
+    } catch (err) {
+      setMessage({ error: err.message || String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const status = network.data || {};
+  const validators = status.validators || [];
+  const incidentRows = Array.isArray(incidents.data) ? incidents.data : [];
+  const disputeRows = Array.isArray(disputes.data) ? disputes.data : [];
+  return (
+    <section className="ww-section">
+      <div className="ww-section-heading">
+        <div>
+          <span className="ww-eyebrow">LOCAL VALIDATOR REGISTRY</span>
+          <h2>Validators, incidents and disputes</h2>
+          <p>Local registry and reviewer records only. No distributed network or funds move.</p>
+        </div>
+      </div>
+      <div className="ww-panel">
+        <h3>Network status</h3>
+        {network.loading && <Loading>Loading validators.</Loading>}
+        {network.error && <p className="ww-error">{network.error}</p>}
+        {!network.loading && !network.error && (
+          <>
+            <p>Active validators: <b>{status.active_count ?? 0}</b> · Continents: <b>{status.continent_count ?? 0}</b> · Stake-only HHI: <b>{status.hhi == null ? 'n/a' : Number(status.hhi).toFixed(0)}</b></p>
+            <p className="ww-muted">{status.note}</p>
+            {validators.slice(0, 25).map((item) => (
+              <p key={item.validator_id} className="ww-muted">
+                <b>{item.display_name}</b> · {item.validator_id} · stake {Number(item.stake || 0).toFixed(2)} · {item.continent}/{item.region}/{item.jurisdiction}
+              </p>
+            ))}
+          </>
+        )}
+      </div>
+      {!signedIn && (
+        <div className="ww-panel ww-signin-panel">
+          <p className="ww-muted">Sign in to register a validator, view your incidents or file a dispute.</p>
+          <button type="button" className="ww-button" onClick={onAskAuth}>Sign in</button>
+        </div>
+      )}
+      {signedIn && (
+        <>
+          <div className="ww-panel">
+            <h3>Register a local validator</h3>
+            <p className="ww-muted">Paste an Ed25519 public key as 64 hex characters. Attestation signatures are made separately with the private key.</p>
+            <div className="ww-form">
+              <label>Display name <input value={registerForm.display_name} onChange={(e) => setRegisterForm({ ...registerForm, display_name: e.target.value })} /></label>
+              <label>Public key (64 hex) <input value={registerForm.public_key_hex} onChange={(e) => setRegisterForm({ ...registerForm, public_key_hex: e.target.value })} /></label>
+              <label>Stake units <input type="number" min="0" step="1" value={registerForm.stake} onChange={(e) => setRegisterForm({ ...registerForm, stake: e.target.value })} /></label>
+              <label>Continent <input value={registerForm.continent} onChange={(e) => setRegisterForm({ ...registerForm, continent: e.target.value })} /></label>
+              <label>Region <input value={registerForm.region} onChange={(e) => setRegisterForm({ ...registerForm, region: e.target.value })} /></label>
+              <label>Jurisdiction <input value={registerForm.jurisdiction} onChange={(e) => setRegisterForm({ ...registerForm, jurisdiction: e.target.value })} /></label>
+              <button type="button" className="ww-button" disabled={busy} onClick={() => run(() => client.registerValidator({ ...registerForm, stake: Number(registerForm.stake), endpoint: registerForm.endpoint || undefined }))}>Register validator</button>
+            </div>
+          </div>
+          <div className="ww-panel">
+            <h3>Slashing incidents</h3>
+            <p className="ww-muted">Local admin reviewers can open a proposed incident. Set TRION_LOCAL_ADMIN_USERNAMES to your local username, or use scripts/local_admin.py grant.</p>
+            <div className="ww-form">
+              <label>Validator ID <input value={incidentForm.validator_id} onChange={(e) => setIncidentForm({ ...incidentForm, validator_id: e.target.value })} placeholder="val_..." /></label>
+              <label>Condition
+                <select value={incidentForm.condition} onChange={(e) => setIncidentForm({ ...incidentForm, condition: e.target.value })}>
+                  {INCIDENT_CONDITIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              <label>Below-threshold days <input type="number" min="0" value={incidentForm.below_threshold_days} onChange={(e) => setIncidentForm({ ...incidentForm, below_threshold_days: e.target.value })} /></label>
+              <label>Uptime shortfall days <input type="number" min="0" value={incidentForm.uptime_shortfall_days} onChange={(e) => setIncidentForm({ ...incidentForm, uptime_shortfall_days: e.target.value })} /></label>
+              <label>Evidence note <textarea rows="2" value={incidentForm.note} onChange={(e) => setIncidentForm({ ...incidentForm, note: e.target.value })} /></label>
+              <button type="button" className="ww-button" disabled={busy} onClick={() => run(() => client.createValidatorIncident({ validator_id: incidentForm.validator_id.trim(), condition: incidentForm.condition, below_threshold_days: Number(incidentForm.below_threshold_days || 0), uptime_shortfall_days: Number(incidentForm.uptime_shortfall_days || 0), evidence: { note: incidentForm.note } }))}>Open incident</button>
+            </div>
+            {incidents.error && <p className="ww-error">{incidents.error}</p>}
+            {incidentRows.map((item) => (
+              <p key={item.id} className="ww-muted">
+                <b>{item.id}</b> · {item.validator_id} · {item.condition} · status <b>{item.status}</b> · proposed slash {Number(item.amount || 0).toFixed(2)} · deadline {String(item.challenge_deadline || '').slice(0, 19)}
+              </p>
+            ))}
+          </div>
+          <div className="ww-panel">
+            <h3>Disputes</h3>
+            <p className="ww-muted">A validator owner can dispute inside the 72-hour window. An admin reviewer resolves it; a local record never moves funds.</p>
+            <div className="ww-form">
+              <label>Incident ID <input value={disputeForm.incident_id} onChange={(e) => setDisputeForm({ ...disputeForm, incident_id: e.target.value })} placeholder="inc_..." /></label>
+              <label>Challenge bond units <input type="number" min="0" step="1" value={disputeForm.bond} onChange={(e) => setDisputeForm({ ...disputeForm, bond: e.target.value })} /></label>
+              <label>Owner reviewers (comma separated) <input value={disputeForm.reviewers} onChange={(e) => setDisputeForm({ ...disputeForm, reviewers: e.target.value })} /></label>
+              <button type="button" className="ww-button" disabled={busy} onClick={() => run(() => client.disputeValidatorIncident(disputeForm.incident_id.trim(), { bond: Number(disputeForm.bond), reviewers: disputeForm.reviewers.split(',').map((v) => v.trim()).filter(Boolean) }))}>File dispute</button>
+              <label>Dispute ID <input value={resolveForm.dispute_id} onChange={(e) => setResolveForm({ ...resolveForm, dispute_id: e.target.value })} placeholder="dsp_..." /></label>
+              <label>Reviewer outcome
+                <select value={resolveForm.outcome} onChange={(e) => setResolveForm({ ...resolveForm, outcome: e.target.value })}>
+                  <option value="upheld">Upheld (reverse slash)</option>
+                  <option value="rejected">Rejected (slash stands)</option>
+                </select>
+              </label>
+              <label>Resolution reviewers (comma separated) <input value={resolveForm.reviewers} onChange={(e) => setResolveForm({ ...resolveForm, reviewers: e.target.value })} /></label>
+              <button type="button" className="ww-button" disabled={busy} onClick={() => run(() => client.resolveValidatorDispute(resolveForm.dispute_id.trim(), { outcome: resolveForm.outcome, reviewers: resolveForm.reviewers.split(',').map((v) => v.trim()).filter(Boolean) }))}>Resolve dispute (local admin)</button>
+            </div>
+            {disputes.error && <p className="ww-error">{disputes.error}</p>}
+            {disputeRows.map((item) => (
+              <p key={item.id} className="ww-muted">
+                <b>{item.id}</b> · incident {item.incident_id} · {item.validator_id} · bond {Number(item.bond || 0).toFixed(2)} · status <b>{item.status}</b>
+              </p>
+            ))}
+          </div>
+          {message && <pre className="ww-mono">{message.error ? `Error: ${message.error}` : JSON.stringify(message, null, 2)}</pre>}
+        </>
+      )}
+    </section>
+  );
+}
+
+const CLUSTER_EXAMPLE = JSON.stringify([
+  { address: '0xaaa0000000000000000000000000000000000001', chain: 'ethereum', funded_by: '0xfunder', controls: ['0xcontract1'], activity_signature: [1, 2, 3, 4, 5, 4, 3, 2], behavior_vector: [0.9, 0.8, 0.7, 0.6] },
+  { address: '0xaaa0000000000000000000000000000000000002', chain: 'ethereum', funded_by: '0xfunder', controls: ['0xcontract1'], activity_signature: [1, 2, 3, 4, 5, 4, 3, 2], behavior_vector: [0.9, 0.8, 0.7, 0.6] },
+], null, 2);
+const LIQUIDITY_EXAMPLE = JSON.stringify({ depth_entropy: 0.8, origin: 0.5, consistency: 0.9, stress_resilience: 0.8 }, null, 2);
+
+export function LabView({ auth, beoId }) {
+  const [clusterText, setClusterText] = useState(CLUSTER_EXAMPLE);
+  const [clusterResult, setClusterResult] = useState(null);
+  const [clusterError, setClusterError] = useState(null);
+  const [docForm, setDocForm] = useState({ source: 'local-notes', title: 'Field report', text: '' });
+  const [animaResult, setAnimaResult] = useState(null);
+  const [animaMessage, setAnimaMessage] = useState(null);
+  const [outcomeForm, setOutcomeForm] = useState({ predicted: '0.8', realized: '0.75', note: '' });
+  const fitness = useFetch(() => (beoId ? client.beoFitness(beoId) : Promise.resolve(null)), [beoId]);
+  const [readingForm, setReadingForm] = useState({ kind: 'liquidity', inputs: LIQUIDITY_EXAMPLE, calibration: '', note: '', is_public: true });
+  const [readingResult, setReadingResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(null);
+  const run = async (action, setter = setMessage) => {
+    setBusy(true);
+    setter(null);
+    try {
+      setter(await action());
+    } catch (err) {
+      setter({ error: err.message || String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cluster = () => run(async () => {
+    setClusterError(null);
+    let addresses;
+    try {
+      addresses = JSON.parse(clusterText);
+    } catch (err) {
+      setClusterError('Addresses must be a valid JSON list.');
+      return null;
+    }
+    return client.entityResolutionCluster(addresses);
+  }, setClusterResult);
+  const addDocument = () => run(async () => {
+    await client.addAnimaDocuments(beoId, [{ source: docForm.source, title: docForm.title, text: docForm.text, language: 'en' }]);
+    const result = await client.beoAnima(beoId);
+    setAnimaResult(result);
+    return result;
+  }, setAnimaMessage);
+  const addOutcome = () => run(async () => {
+    const result = await client.recordFitnessOutcome(beoId, { predicted: Number(outcomeForm.predicted), realized: Number(outcomeForm.realized), note: outcomeForm.note });
+    fitness.reload();
+    return result;
+  });
+  const recordReading = () => run(async () => {
+    let inputs;
+    let calibration;
+    try {
+      inputs = JSON.parse(readingForm.inputs || '{}');
+      calibration = readingForm.calibration.trim() ? JSON.parse(readingForm.calibration) : undefined;
+    } catch (err) {
+      return { error: 'Inputs and calibration must be valid JSON.' };
+    }
+    return client.recordReading(beoId, { kind: readingForm.kind, inputs, calibration, note: readingForm.note, is_public: readingForm.is_public });
+  }, setReadingResult);
+  return (
+    <section className="ww-section">
+      <div className="ww-section-heading">
+        <div>
+          <span className="ww-eyebrow">LOCAL TRION LAB</span>
+          <h2>Entity resolution, fitness, ANIMA and readings</h2>
+          <p>Local deterministic tools with explicit labels. No external data source, crawler or trained model is connected.</p>
+        </div>
+      </div>
+      <div className="ww-panel">
+        <h3>L0.2 Address clustering</h3>
+        <div className="ww-form">
+          <label>Address records (JSON list)<textarea rows="6" value={clusterText} onChange={(e) => setClusterText(e.target.value)} /></label>
+          <button type="button" className="ww-button" disabled={busy} onClick={cluster}>Cluster candidate addresses</button>
+        </div>
+        {clusterError && <p className="ww-error">{clusterError}</p>}
+        {clusterResult && <pre className="ww-mono">{clusterResult.error ? `Error: ${clusterResult.error}` : JSON.stringify(clusterResult, null, 2)}</pre>}
+      </div>
+      <div className="ww-panel">
+        <h3>L0.6 Validated fitness inputs</h3>
+        <p className="ww-muted">Predictive outcomes are caller-supplied and unverified. Fitness stays unavailable until enough local evidence exists.</p>
+        {fitness.loading && <Loading>Loading fitness inputs.</Loading>}
+        {fitness.error && <p className="ww-error">{fitness.error}</p>}
+        {fitness.data && (
+          <pre className="ww-mono">{JSON.stringify({ status: fitness.data.status, fitness: fitness.data.fitness, inputs: fitness.data.inputs }, null, 2)}</pre>
+        )}
+        <div className="ww-form">
+          <label>Predicted [0,1] <input type="number" min="0" max="1" step="0.01" value={outcomeForm.predicted} onChange={(e) => setOutcomeForm({ ...outcomeForm, predicted: e.target.value })} /></label>
+          <label>Realized [0,1] <input type="number" min="0" max="1" step="0.01" value={outcomeForm.realized} onChange={(e) => setOutcomeForm({ ...outcomeForm, realized: e.target.value })} /></label>
+          <label>Note <input value={outcomeForm.note} onChange={(e) => setOutcomeForm({ ...outcomeForm, note: e.target.value })} /></label>
+          <button type="button" className="ww-button" disabled={busy} onClick={addOutcome}>Record outcome</button>
+        </div>
+        {message && <pre className="ww-mono">{message.error ? `Error: ${message.error}` : JSON.stringify(message, null, 2)}</pre>}
+      </div>
+      <div className="ww-panel">
+        <h3>L3 ANIMA documents</h3>
+        <p className="ww-muted">Stores only a text digest and token statistics. No network fetch and no trained NLP model runs.</p>
+        <div className="ww-form">
+          <label>Source <input value={docForm.source} onChange={(e) => setDocForm({ ...docForm, source: e.target.value })} /></label>
+          <label>Title <input value={docForm.title} onChange={(e) => setDocForm({ ...docForm, title: e.target.value })} /></label>
+          <label>Text <textarea rows="4" maxLength="20000" value={docForm.text} onChange={(e) => setDocForm({ ...docForm, text: e.target.value })} /></label>
+          <button type="button" className="ww-button" disabled={busy || !docForm.text.trim()} onClick={addDocument}>Ingest and evaluate</button>
+        </div>
+        {animaMessage && animaMessage.error && <p className="ww-error">{animaMessage.error}</p>}
+        {animaResult && <pre className="ww-mono">{JSON.stringify({ document_count: animaResult.document_count, pattern_coherence_ratio: animaResult.pattern_coherence_ratio, cross_source_agreement: animaResult.cross_source_agreement, anima: animaResult.anima, trained_model: animaResult.trained_model }, null, 2)}</pre>}
+      </div>
+      <div className="ww-panel">
+        <h3>L6–L9 explicit reading with optional local calibration</h3>
+        <div className="ww-form">
+          <label>Kind
+            <select value={readingForm.kind} onChange={(e) => setReadingForm({ ...readingForm, kind: e.target.value })}>
+              {['liquidity', 'biological_capital', 'energy', 'sovereign', 'species', 'rhythm'].map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+            </select>
+          </label>
+          <label>Inputs (JSON)<textarea rows="6" value={readingForm.inputs} onChange={(e) => setReadingForm({ ...readingForm, inputs: e.target.value })} /></label>
+          <label>Calibration reference pairs (optional JSON)<textarea rows="3" value={readingForm.calibration} onChange={(e) => setReadingForm({ ...readingForm, calibration: e.target.value })} placeholder='{"reference_pairs":[{"measured":0.8,"reference":0.78}],"tolerance":0.1}' /></label>
+          <label>Note <input value={readingForm.note} onChange={(e) => setReadingForm({ ...readingForm, note: e.target.value })} /></label>
+          <button type="button" className="ww-button" disabled={busy} onClick={recordReading}>Record reading</button>
+        </div>
+        {readingResult && <pre className="ww-mono">{readingResult.error ? `Error: ${readingResult.error}` : JSON.stringify({ kind: readingResult.kind, score: readingResult.score, availability: readingResult.availability, calibration: readingResult.calibration }, null, 2)}</pre>}
+      </div>
+    </section>
+  );
+}
+
+export function ArchetypesView() {
+  const { data, loading, error, reload } = useFetch(() => client.archetypes(), []);
+  const catalog = data || {};
+  const entries = Array.isArray(catalog.archetypes) ? catalog.archetypes : [];
+  return (
+    <section className="ww-section">
+      <div className="ww-section-heading">
+        <div>
+          <span className="ww-eyebrow">L2.2 ARCHETYPE LIBRARY</span>
+          <h2>Eight behavioural archetypes</h2>
+          <p>Local scoring prototypes from the TRION action-economy pathway. They describe patterns of action, not people.</p>
+        </div>
+        <span className="ww-count">{entries.length} archetypes</span>
+      </div>
+      {loading && <Loading>Loading the archetype library.</Loading>}
+      {!loading && error && (
+        <div>
+          <p className="ww-error">{error}</p>
+          <button type="button" className="ww-button" onClick={reload}>Retry</button>
+        </div>
+      )}
+      {!loading && !error && entries.length > 0 && (
+        <div className="ww-archetype-grid">
+          {entries.map((item) => (
+            <article className="ww-archetype-card" key={item.name}>
+              <img src={item.image_url} alt={`${item.name} archetype illustrative photo`} decoding="async" />
+              <div className="ww-archetype-body">
+                <span className="ww-eyebrow">{item.slug} · prototype vector</span>
+                <h3>{item.name}</h3>
+                <p>{item.description}</p>
+                <div className="ww-archetype-vector">
+                  {(item.prototype_vector || []).map((value, index) => (
+                    <i key={index} style={{ height: `${Math.max(6, Number(value) * 100)}%` }} title={`${(item.feature_order || [])[index] || 'feature'}: ${value}`} />
+                  ))}
+                </div>
+                <small>{item.basis || 'local scoring prototype'}</small>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      {!loading && !error && (
+        <p className="ww-footnote"><ShieldCheck size={14} />{catalog.image_notice || 'Archetype images are illustrative only.'}<br />{catalog.note || 'Archetype vectors are local scoring conventions, not measurements of real-world people.'}</p>
+      )}
     </section>
   );
 }

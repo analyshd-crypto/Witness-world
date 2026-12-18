@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, cp } from 'node:fs/promises';
 import { webcrypto } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,6 +73,14 @@ try {
   if (originalWasmRuntime !== null) {
     await writeFile(wasmRuntimePath, originalWasmRuntime, 'utf8');
   }
+}
+
+await mkdir(path.join(outdir, 'assets'), { recursive: true });
+const publicDir = path.join(root, 'public');
+try {
+  await cp(publicDir, path.join(outdir, 'assets'), { recursive: true });
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
 }
 
 const html = await readFile(path.join(root, 'index.html'), 'utf8');

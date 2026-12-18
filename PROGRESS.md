@@ -135,6 +135,51 @@ is explicit, and money movement requires the configured provider path.
   (L3), distributed BFT network and staking contracts (L4), calibrated
   ecological/sovereign data (L6–L9), and formal proofs.
 
+## Pass 2 (review lock, local admin routes, remaining levels)
+
+- [x] **Trajectory lock review/clear.** `GET /api/beo/{beo_id}/trajectory-anomaly`
+  and owner+CSRF `POST /api/beo/{beo_id}/trajectory-anomaly/review` with
+  `decision: clear | maintain` append `review.trajectory_anomaly` Akashic
+  entries. `conf_genesis` freezes while locked and resumes growth after clear.
+  Test in `tests/test_rebuild_levels.py` covers lock, maintain, clear, review
+  state and resumed growth.
+- [x] **Validator incidents and disputes usable locally.** Local admin role
+  via `TRION_LOCAL_ADMIN_USERNAMES` or `scripts/local_admin.py`; fixed
+  incident key names; added `GET /api/validators/disputes`; parsed JSON in
+  incident/dispute listings. Test covers admin denial/allow and full
+  incident → dispute → resolution cycle.
+- [x] **L0.2** `backend/entity_resolution.py` + `POST /api/entity-resolution/cluster`
+  (caller-supplied evidence; candidate_only, identity_verified false).
+- [x] **L0.6** `backend/fitness.py` + fitness routes; unavailable until ≥5
+  caller-supplied outcomes; ICE/Love from local action ledger.
+- [x] **L3** `backend/anima.py` + ANIMA routes; caller-supplied documents
+  stored as digests, deterministic token/lexicon analysis, source credibility
+  events; labelled no-trained-model and no-crawler; ANIMA score unavailable.
+- [x] **L4** `backend/bft.py` local consensus round route; registry verified
+  with 101+ local validators; `contracts/ValidatorStaking.sol` and `.vy`
+  sketches (undeployed, uncompiled, unaudited).
+- [x] **L6–L9** `backend/calibration.py` local reference-pair calibration in
+  readings + `GET /api/readings/sources` (external sources not configured).
+- [x] **Formal artefacts** `formal/Trion/Core.hs`, `Invariants.hs`,
+  `PROOFS.md`, cabal file (not compiled; no GHC/Lean/Coq/TLA+ here).
+- [x] **UI** BeoView lock review/readings, ValidatorsView, LabView in nav;
+  frontend build passes and SDK runtime tests pass (16).
+- [x] **Tests** `tests/test_levels_pass2.py` (6 tests) and updated
+  `tests/test_rebuild_levels.py` pass; full suite run after these changes.
+- Still external/unavailable: real chain indexer/identity audit, independently
+  verified outcomes, trained ANIMA models/crawler, distributed validator
+  network/audited contracts, external calibrated data sources, machine-checked
+  proofs. UI was built and served but not visually reviewed here.
+
+## Pass 3 (community interaction, archetype gallery, demo community)
+
+- [x] **Comments.** Added `creation_comments` table (SQLite + TimescaleDB schema version 7, migration applied), `GET/POST /api/creations/{id}/comments` and `DELETE /api/creations/{id}/comments/{comment_id}`. Comment author or creation owner can remove a comment. Comments record world events, audit entries and an in-app notification to the creation author. Public creations only; comment text is 2–1000 characters. Comments are user-supplied records and do not change witness counts or BEO scores.
+- [x] **Media previews and upload at creation.** `/api/creations` now includes `comment_count`, `media_count` and up to three `preview_media` items. Work cards show the first photo/video preview, and the share-work form can attach one photo or short video when the record is created. Public media is cached for one hour; private media stays `no-store`.
+- [x] **Archetype library (L2.2 alignment).** `GET /api/archetypes` exposes the eight local prototype vectors from `backend/archetype_vectors.json`, descriptions and image URLs. New **Archetypes** page shows the gallery; BEO directory cards show the archetype image. Illustrative photos were fetched from Picsum (Unsplash) into `frontend/public/archetypes/` and are copied into the build under `/assets/archetypes/`. They are labelled as illustrative, not measurements or portraits.
+- [x] **Demo community seed.** `scripts/seed_demo_community.py` creates 105 fictional local accounts (shared demo password `LocalDemoWitness2026!`), public profiles, around 500 public actions, 130 public work records with photos and 4 short demo videos, evidence notes, around 500 witnesses and around 300 comments. Media uploads, creations, witnesses and comments go through the real FastAPI routes and the restricted database role. Demo data is labelled in the script and docs; photo/video sources are illustrative (Picsum/Unsplash; Big Buck Bunny, CC-BY 3.0).
+- [x] **SDK and tests.** Added `creationComments`, `addComment`, `deleteComment`, `archetypes` SDK methods with runtime test coverage (17 tests pass); `tests/test_comments_archetypes.py` covers preview media, comments, notifications, permissions, private-creation rejection and the archetype catalog.
+- External/unavailable items remain as listed above. The seeded accounts, media and comments are local demo content, not real users, identity proof or scientific observations.
+
 ## App currently running
 
 `http://127.0.0.1:8000` (loopback; started via `start-background.ps1`).

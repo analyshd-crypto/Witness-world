@@ -252,7 +252,7 @@ class TimescaleLiveIntegrationTests(unittest.TestCase):
         self.assertEqual(health.status_code, 200, health.text)
         self.assertEqual(health.json()["database"], "timescaledb")
         self.assertEqual(health.json()["timescaledb_version"], "2.32.2")
-        self.assertEqual(health.json()["timescale_schema_version"], 6)
+        self.assertEqual(health.json()["timescale_schema_version"], 7)
 
         with self.database_module.ENGINE.connect() as connection:
             hypertables = set(

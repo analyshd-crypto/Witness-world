@@ -63,7 +63,8 @@ def main() -> None:
                 "akashic_entries, akashic_checkpoints, beo_snapshots, genomic_keys, security_assessments, "
                 "validator_nodes, validator_attestations, validator_incidents, validator_disputes, "
                 "ussd_sessions, ussd_accounts, ussd_receipts, ussd_callback_nonces, beo_actions, "
-                "beo_profiles, beo_investments, love_ledger, love_allocations, moat_snapshots "
+                "beo_profiles, beo_investments, love_ledger, love_allocations, moat_snapshots, "
+                "creation_comments "
                 "TO witness_world_app"
             )
             connection.exec_driver_sql(
@@ -102,7 +103,10 @@ def main() -> None:
                         "AND NOT has_table_privilege(current_user,'validator_attestations','DELETE') "
                         "AND has_table_privilege(current_user,'ussd_receipts','INSERT') "
                         "AND NOT has_table_privilege(current_user,'ussd_receipts','UPDATE') "
-                        "AND NOT has_table_privilege(current_user,'ussd_receipts','DELETE')"
+                        "AND NOT has_table_privilege(current_user,'ussd_receipts','DELETE') "
+                        "AND has_table_privilege(current_user,'creation_comments','SELECT') "
+                        "AND has_table_privilege(current_user,'creation_comments','INSERT') "
+                        "AND has_table_privilege(current_user,'creation_comments','DELETE')"
                     )
                 ).scalar_one()
                 if not ready:

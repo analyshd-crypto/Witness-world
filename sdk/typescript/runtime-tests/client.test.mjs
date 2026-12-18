@@ -376,6 +376,86 @@ test("payment SDK uses hosted checkout, payout confirmation, and verified return
   }
 });
 
+test("trajectory review, validator incident and lab methods use documented routes", async () => {
+  const observed = [];
+  const replies = [
+    { conf_genesis_locked: true, lock: { action_id: "act_1" }, reviews: [] },
+    { review_id: "rev_1", lock_cleared: true, conf_genesis_locked: false, conf_genesis: 0.42 },
+    [{ incident_id: "inc_1", status: "pending_dispute" }],
+    { dispute_id: "dsp_1", status: "open" },
+    { dispute_id: "dsp_1", incident_status: "reversed", bond_returned: true },
+    { candidate_only: true, clusters: [] },
+    { document_count: 1 },
+    { fitness: null, status: "unavailable_insufficient_validated_inputs" },
+  ];
+  const client = createWitnessWorldClient({
+    csrfToken: () => "lab-csrf",
+    fetchImpl: async (input, init) => {
+      observed.push({ url: String(input), init });
+      return new Response(JSON.stringify(replies.shift()), { status: init.method === "POST" ? 201 : 200 });
+    },
+  });
+  const state = await client.beoTrajectoryAnomaly("beo_demo");
+  const cleared = await client.reviewTrajectoryAnomaly("beo_demo", { decision: "clear", note: "reviewed" });
+  const incidents = await client.validatorIncidents({ limit: 5 });
+  const dispute = await client.disputeValidatorIncident("inc_1", { bond: 3, reviewers: ["owner"] });
+  const resolved = await client.resolveValidatorDispute("dsp_1", { outcome: "upheld", reviewers: ["reviewer"] });
+  await client.entityResolutionCluster([{ address: "0xaaa1" }, { address: "0xaaa2" }]);
+  await client.addAnimaDocuments("beo_demo", [{ source: "notes", text: "example text" }]);
+  await client.beoFitness("beo_demo");
+  assert.equal(state.conf_genesis_locked, true);
+  assert.equal(cleared.lock_cleared, true);
+  assert.equal(incidents[0].incident_id, "inc_1");
+  assert.equal(dispute.dispute_id, "dsp_1");
+  assert.equal(resolved.incident_status, "reversed");
+  assert.deepEqual(observed.map(({ url, init }) => [url, init.method]), [
+    ["/api/beo/beo_demo/trajectory-anomaly", "GET"],
+    ["/api/beo/beo_demo/trajectory-anomaly/review", "POST"],
+    ["/api/validators/incidents?limit=5", "GET"],
+    ["/api/validators/incidents/inc_1/dispute", "POST"],
+    ["/api/validators/disputes/dsp_1/resolve", "POST"],
+    ["/api/entity-resolution/cluster", "POST"],
+    ["/api/beo/beo_demo/anima/documents", "POST"],
+    ["/api/beo/beo_demo/fitness", "GET"],
+  ]);
+  assert.equal(new Headers(observed[1].init.headers).get("x-csrf-token"), "lab-csrf");
+  assert.equal(new Headers(observed[0].init.headers).get("x-csrf-token"), null);
+});
+
+test("comments and archetype methods use documented routes", async () => {
+  const observed = [];
+  const replies = [
+    [{ id: "comment-1", body: "hello" }],
+    { id: "comment-2", body: "new note" },
+    { deleted: true, id: "comment-2" },
+    { archetypes: [{ name: "Steward" }] },
+  ];
+  const client = createWitnessWorldClient({
+    csrfToken: () => "comment-csrf",
+    fetchImpl: async (input, init) => {
+      observed.push({ url: String(input), init });
+      return new Response(JSON.stringify(replies.shift()), { status: init.method === "POST" ? 201 : 200 });
+    },
+  });
+  const listed = await client.creationComments("work_demo");
+  const added = await client.addComment("work_demo", "new note");
+  const removed = await client.deleteComment("work_demo", "comment-2");
+  const archetypes = await client.archetypes();
+  assert.equal(listed[0].id, "comment-1");
+  assert.equal(added.id, "comment-2");
+  assert.equal(removed.deleted, true);
+  assert.equal(archetypes.archetypes[0].name, "Steward");
+  assert.deepEqual(observed.map(({ url, init }) => [url, init.method]), [
+    ["/api/creations/work_demo/comments", "GET"],
+    ["/api/creations/work_demo/comments", "POST"],
+    ["/api/creations/work_demo/comments/comment-2", "DELETE"],
+    ["/api/archetypes", "GET"],
+  ]);
+  assert.equal(new Headers(observed[0].init.headers).get("x-csrf-token"), null);
+  assert.equal(new Headers(observed[1].init.headers).get("x-csrf-token"), "comment-csrf");
+  assert.deepEqual(JSON.parse(observed[1].init.body), { body: "new note" });
+});
+
 test("readings and validator methods use the documented routes", async () => {
   const observed = [];
   const replies = [

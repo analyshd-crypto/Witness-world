@@ -171,6 +171,190 @@ def _local_manipulation_observations(
 
 
 TRAJECTORY_MIN_PRIOR = 3
+TRAJECTORY_REVIEW_KIND = "review.trajectory_anomaly"
+
+
+def _trajectory_lock_state(connection, beo_id: str) -> dict[str, Any]:
+    """Replay action payloads and owner reviews to get the current lock state."""
+    rows = connection.execute(
+        "SELECT sequence,kind,payload_json,occurred_at,actor_id,chain_hash FROM akashic_entries "
+        "WHERE beo_id=? AND (kind LIKE 'action.%' OR kind=?) ORDER BY sequence ASC",
+        (beo_id, TRAJECTORY_REVIEW_KIND),
+    ).fetchall()
+    locked = False
+    lock_info: dict[str, Any] | None = None
+    lock_conf: float | None = None
+    latest_review: dict[str, Any] | None = None
+    reviews: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if row["kind"] == TRAJECTORY_REVIEW_KIND:
+            decision = payload.get("decision")
+            review = {
+                "review_id": payload.get("review_id"),
+                "decision": decision,
+                "note": payload.get("note") or "",
+                "reviewed_at": payload.get("reviewed_at") or row["occurred_at"],
+                "actor_id": payload.get("actor_id"),
+                "akashic_sequence": int(row["sequence"]),
+                "akashic_chain_hash": row["chain_hash"],
+                "payload_digest": payload.get("payload_digest"),
+            }
+            reviews.append(review)
+            latest_review = review
+            if locked and decision == "clear":
+                locked = False
+                lock_info = None
+                lock_conf = None
+            elif locked and decision == "maintain":
+                locked = True
+            continue
+        trajectory = payload.get("trajectory_anomaly")
+        if isinstance(trajectory, dict) and (
+            trajectory.get("genesis_confidence_locked") or payload.get("conf_genesis_locked")
+        ):
+            locked = True
+            stored = payload.get("conf_genesis")
+            if isinstance(stored, (int, float)) and not isinstance(stored, bool) and math.isfinite(float(stored)):
+                lock_conf = float(stored)
+            lock_info = {
+                "action_id": payload.get("action_id"),
+                "action_type": payload.get("action_type"),
+                "akashic_sequence": int(row["sequence"]),
+                "kl_divergence": trajectory.get("kl_divergence"),
+                "threshold": trajectory.get("threshold"),
+                "matched_archetype": trajectory.get("matched_archetype"),
+                "locked_at": row["occurred_at"],
+            }
+    return {
+        "locked": locked,
+        "lock": lock_info if locked else None,
+        "lock_conf_genesis": lock_conf if locked else None,
+        "latest_review": latest_review,
+        "reviews": reviews,
+    }
+
+
+def trajectory_state(connection, beo_id: str) -> dict[str, Any]:
+    """Return the current trajectory review lock and its review history."""
+    canonical_beo_id(beo_id)
+    entity = connection.execute(
+        "SELECT beo_id FROM entities WHERE beo_id=? LIMIT 1", (beo_id,)
+    ).fetchone()
+    ledger_count = connection.execute(
+        "SELECT COUNT(*) AS count FROM akashic_entries WHERE beo_id=?", (beo_id,)
+    ).fetchone()["count"]
+    if entity is None and not ledger_count:
+        raise ValueError("No BEO entity exists for this identifier.")
+    state = _trajectory_lock_state(connection, beo_id)
+    stats = _profile_stats(connection, beo_id)
+    if state["locked"] and state["lock_conf_genesis"] is not None:
+        conf_genesis = float(state["lock_conf_genesis"])
+    else:
+        conf_genesis = protocol.genesis_confidence(stats["depth"], GENESIS_LAMBDA)
+    return {
+        "beo_id": beo_id,
+        "conf_genesis": conf_genesis,
+        "conf_genesis_locked": bool(state["locked"]),
+        "lock": state["lock"],
+        "latest_review": state["latest_review"],
+        "reviews": state["reviews"],
+        "notice": (
+            "The lock is a local review flag on conf_genesis growth. Clearing it requires an "
+            "owner review record and never changes the stored action or divergence values."
+        ),
+    }
+
+
+def review_trajectory_lock(
+    connection,
+    beo_id: str,
+    *,
+    actor_id: str | None,
+    decision: str,
+    note: str = "",
+) -> dict[str, Any]:
+    """Append an owner review that clears or maintains the trajectory lock."""
+    canonical_beo_id(beo_id)
+    if decision not in {"clear", "maintain"}:
+        raise ValueError("Decision must be 'clear' or 'maintain'.")
+    if not isinstance(note, str):
+        raise ValueError("note must be text.")
+    entity = connection.execute(
+        "SELECT beo_id FROM entities WHERE beo_id=? LIMIT 1", (beo_id,)
+    ).fetchone()
+    ledger_count = connection.execute(
+        "SELECT COUNT(*) AS count FROM akashic_entries WHERE beo_id=?", (beo_id,)
+    ).fetchone()["count"]
+    if entity is None and not ledger_count:
+        raise ValueError("No BEO entity exists for this identifier.")
+    state = _trajectory_lock_state(connection, beo_id)
+    if not state["locked"]:
+        raise ValueError("There is no active trajectory anomaly lock to review.")
+    review_id = "rev_" + secrets.token_hex(16)
+    reviewed_at = utc_now()
+    lock = state["lock"] or {}
+    payload = {
+        "review_id": review_id,
+        "beo_id": beo_id,
+        "decision": decision,
+        "note": note.strip()[:500],
+        "reviewed_at": reviewed_at,
+        "actor_id": actor_id,
+        "lock_action_id": lock.get("action_id"),
+        "lock_akashic_sequence": lock.get("akashic_sequence"),
+        "lock_conf_genesis": state["lock_conf_genesis"],
+    }
+    payload["payload_digest"] = akashic.payload_digest(payload)
+    entry = akashic_store.append_entry(
+        connection,
+        beo_id=beo_id,
+        kind=TRAJECTORY_REVIEW_KIND,
+        payload=payload,
+        information_gain=0.0,
+        entropy_cost=0.0,
+        actor_id=actor_id,
+        is_public=True,
+        occurred_at=reviewed_at,
+    )
+    stats = _profile_stats(connection, beo_id)
+    locked_after = decision == "maintain"
+    if locked_after and state["lock_conf_genesis"] is not None:
+        conf_genesis = float(state["lock_conf_genesis"])
+    else:
+        conf_genesis = protocol.genesis_confidence(stats["depth"], GENESIS_LAMBDA)
+    review = {
+        "review_id": review_id,
+        "decision": decision,
+        "note": payload["note"],
+        "reviewed_at": reviewed_at,
+        "actor_id": actor_id,
+        "akashic_sequence": int(entry["sequence"]),
+        "akashic_chain_hash": entry["chain_hash"],
+        "payload_digest": payload["payload_digest"],
+    }
+    return {
+        "review_id": review_id,
+        "beo_id": beo_id,
+        "decision": decision,
+        "lock_cleared": decision == "clear",
+        "conf_genesis_locked": locked_after,
+        "conf_genesis": conf_genesis,
+        "reviewed_at": reviewed_at,
+        "akashic_sequence": int(entry["sequence"]),
+        "akashic_chain_hash": entry["chain_hash"],
+        "payload_digest": payload["payload_digest"],
+        "review": review,
+        "notice": (
+            "Local owner review record. 'clear' releases the conf_genesis review lock; "
+            "'maintain' keeps it. Stored action records are not changed."
+        ),
+    }
 
 
 def _physical_richness(features: Mapping[str, float]) -> float:
@@ -238,13 +422,11 @@ def _trajectory_anomaly(
     except ValueError:
         divergence = None
     prior: list[float] = []
-    prior_locked = False
+    prior_locked = bool(_trajectory_lock_state(connection, beo_id)["locked"])
     for payload in _prior_action_payloads(connection, beo_id):
         previous = payload.get("trajectory_anomaly")
         if not isinstance(previous, dict):
             continue
-        if previous.get("genesis_confidence_locked"):
-            prior_locked = True
         value = previous.get("kl_divergence")
         if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)):
             prior.append(float(value))
@@ -1337,9 +1519,15 @@ def record_action(
     depth_before = _profile_stats(connection, beo_id)["depth"]
     trajectory = _trajectory_anomaly(connection, beo_id, measured, matches)
     conf_genesis_locked = bool(trajectory["genesis_confidence_locked"])
-    conf_genesis = protocol.genesis_confidence(
-        depth_before if conf_genesis_locked else depth_before + depth_delta, GENESIS_LAMBDA
-    )
+    if conf_genesis_locked:
+        lock_state = _trajectory_lock_state(connection, beo_id)
+        frozen = lock_state.get("lock_conf_genesis")
+        if isinstance(frozen, (int, float)) and not isinstance(frozen, bool) and math.isfinite(float(frozen)):
+            conf_genesis = float(frozen)
+        else:
+            conf_genesis = protocol.genesis_confidence(depth_before, GENESIS_LAMBDA)
+    else:
+        conf_genesis = protocol.genesis_confidence(depth_before + depth_delta, GENESIS_LAMBDA)
     conservation = _information_conservation_for_action(
         connection, beo_id, information_gain, entropy_cost
     )
@@ -1692,16 +1880,19 @@ def profile_summary(connection, beo_id: str, viewer_user_id: str | None = None) 
         archetype_matches(latest_action["features"]) if latest_action else []
     )
     latest_payload = (_prior_action_payloads(connection, beo_id, limit=1) or [{}])[-1]
-    trajectory_state = latest_payload.get("trajectory_anomaly")
-    conf_genesis_locked = bool(latest_payload.get("conf_genesis_locked", False))
-    stored_conf_genesis = latest_payload.get("conf_genesis")
-    if conf_genesis_locked and isinstance(stored_conf_genesis, (int, float)) and not isinstance(stored_conf_genesis, bool):
-        profile_conf_genesis = float(stored_conf_genesis)
+    latest_trajectory = latest_payload.get("trajectory_anomaly")
+    lock_state = _trajectory_lock_state(connection, beo_id)
+    conf_genesis_locked = bool(lock_state["locked"])
+    if conf_genesis_locked and lock_state.get("lock_conf_genesis") is not None:
+        profile_conf_genesis = float(lock_state["lock_conf_genesis"])
     else:
         profile_conf_genesis = protocol.genesis_confidence(stats["depth"], GENESIS_LAMBDA)
     profile_data = dict(profile) if profile else None
     grow = {
-        "trajectory_anomaly": trajectory_state,
+        "trajectory_anomaly": latest_trajectory,
+        "trajectory_lock": lock_state.get("lock"),
+        "trajectory_review": lock_state.get("latest_review"),
+        "trajectory_reviews": lock_state.get("reviews", [])[-10:],
         "conf_genesis_locked": conf_genesis_locked,
         "information_conservation": latest_payload.get("information_conservation"),
         "entropy": snapshot.get("entropy") if snapshot else None,

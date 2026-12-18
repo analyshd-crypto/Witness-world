@@ -33,6 +33,11 @@ from sqlalchemy.exc import IntegrityError as SQLAlchemyIntegrityError
 
 from . import akashic_store
 from . import action_economy
+from . import anima
+from . import bft
+from . import calibration
+from . import entity_resolution
+from . import fitness
 from . import beo as beo_registry
 from . import commons
 from . import database
@@ -147,7 +152,7 @@ def initialize_database() -> None:
             schema_version = connection.execute(
                 "SELECT MAX(version) AS version FROM schema_migrations"
             ).fetchone()
-            if schema_version is None or int(schema_version["version"] or 0) < 6:
+            if schema_version is None or int(schema_version["version"] or 0) < 7:
                 raise RuntimeError("TimescaleDB schema is not ready; apply the administrator migration before starting the API.")
             ensure_profile_entities(connection)
             if _seed_demo_enabled():
@@ -290,6 +295,14 @@ def initialize_database() -> None:
                 created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_evidence_creation_time ON creation_evidence(creation_id,created_at DESC);
+            CREATE TABLE IF NOT EXISTS creation_comments (
+                id TEXT PRIMARY KEY,
+                creation_id TEXT NOT NULL REFERENCES creations(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                body TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_creation_comments_creation_time ON creation_comments(creation_id,created_at DESC);
             CREATE TABLE IF NOT EXISTS research_claims (
                 id TEXT PRIMARY KEY,
                 author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -1119,7 +1132,25 @@ def request_user(request: Request) -> dict | None:
         if row["expires_at"] <= time.time():
             connection.execute("DELETE FROM sessions WHERE session_hash=?", (row["session_hash"],))
             return None
-    return dict(row)
+    record = dict(row)
+    record["role"] = effective_role(record["username"], record["role"])
+    return record
+
+
+def local_admin_usernames() -> set[str]:
+    """Local reviewer usernames from TRION_LOCAL_ADMIN_USERNAMES (comma separated).
+
+    This is a local-machine convenience only. It is not a remote authorization
+    boundary and does not create a distributed governance role.
+    """
+    raw = os.getenv("TRION_LOCAL_ADMIN_USERNAMES", "")
+    return {part.strip().casefold() for part in raw.split(",") if part.strip()}
+
+
+def effective_role(username: str, role: str) -> str:
+    if isinstance(username, str) and username.casefold() in local_admin_usernames():
+        return "admin"
+    return role
 
 
 def require_user(request: Request) -> dict:
@@ -1606,6 +1637,15 @@ class WitnessInput(BaseModel):
     note: str = Field(default="", max_length=280)
 
 
+class CommentInput(BaseModel):
+    body: str = Field(min_length=2, max_length=1000)
+
+    @field_validator("body", mode="before")
+    @classmethod
+    def trim_required_comment_text(cls, value):
+        return _trim_required_text(value)
+
+
 class ActionInput(BaseModel):
     beo_id: str | None = None
     action_type: str
@@ -1624,6 +1664,46 @@ class ReadingInput(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=dict)
     note: str = Field(default="", max_length=500)
     is_public: bool = True
+    calibration: dict[str, Any] | None = None
+
+
+class EntityResolutionInput(BaseModel):
+    addresses: list[dict[str, Any]] = Field(min_length=2, max_length=500)
+
+
+class FitnessOutcomeInput(BaseModel):
+    predicted: float
+    realized: float
+    note: str = Field(default="", max_length=500)
+
+
+class AnimaDocumentsInput(BaseModel):
+    documents: list[dict[str, Any]] = Field(min_length=1, max_length=20)
+
+
+class AnimaSourceEventInput(BaseModel):
+    source: str = Field(min_length=1, max_length=120)
+    event: Literal["verified", "falsified", "manipulation_detected", "conflict_of_interest"]
+    note: str = Field(default="", max_length=500)
+
+
+class ConsensusObservationInput(BaseModel):
+    validator_id: str = Field(min_length=5, max_length=80)
+    prediction: float
+    correlation_to_median: float = Field(ge=-1, le=1)
+
+
+class ConsensusRoundInput(BaseModel):
+    checkpoint_root: str = Field(min_length=64, max_length=64)
+    observations: list[ConsensusObservationInput] = Field(min_length=2, max_length=200)
+    reference_value: float
+    delta_base: float = Field(default=0.05, ge=0)
+    volatility: float = Field(default=0.0, ge=0, le=1)
+
+
+class TrajectoryReviewInput(BaseModel):
+    decision: Literal["clear", "maintain"]
+    note: str = Field(default="", max_length=500)
 
 
 class ValidatorRegistrationInput(BaseModel):
@@ -1960,7 +2040,7 @@ def health():
                     extension is None
                     or not expected_hypertables.issubset(hypertables)
                     or schema_version is None
-                    or int(schema_version["version"] or 0) < 6
+                    or int(schema_version["version"] or 0) < 7
                     or privileges is None
                     or any(bool(value) for value in privileges.values())
                     or email_token_privileges is None
@@ -2166,7 +2246,7 @@ def register(payload: RegisterInput, request: Request, response: Response, _pass
     with db() as connection:
         salt, digest = password_hash(payload.password)
         user_id = uuid.uuid4().hex
-        role = "member"
+        role = effective_role(username, "member")
         try:
             connection.execute(
                 "INSERT INTO users(id,username,password_salt,password_hash,role,created_at,email,email_verified_at) "
@@ -2352,7 +2432,7 @@ def login(payload: LoginInput, request: Request, response: Response, _password_s
         raw, csrf = start_session(connection, row["id"])
         audit(connection, row["id"], "account.login", {})
     set_auth_cookies(response, request, raw, csrf)
-    return {"authenticated": True, "user": {"id": row["id"], "username": row["username"], "role": row["role"]}}
+    return {"authenticated": True, "user": {"id": row["id"], "username": row["username"], "role": effective_role(row["username"], row["role"])}}
 
 
 @app.post("/api/auth/recover")
@@ -2413,7 +2493,7 @@ def recover_account(payload: RecoveryInput, request: Request, response: Response
     return {
         "authenticated": True,
         "password_recovered": True,
-        "user": {"id": user["id"], "username": user["username"], "role": user["role"]},
+        "user": {"id": user["id"], "username": user["username"], "role": effective_role(user["username"], user["role"])},
     }
 
 
@@ -2640,11 +2720,32 @@ def creations(request: Request, domain: str | None = None, q: str | None = Query
                 "SELECT user_id FROM payment_accounts WHERE status='ready'"
             ).fetchall()
         }
+        creation_ids = [row["id"] for row in rows]
+        media_by_creation: dict[str, list[dict[str, Any]]] = {}
+        comment_counts: dict[str, int] = {}
+        if creation_ids:
+            placeholders = ",".join("?" * len(creation_ids))
+            media_rows = connection.execute(
+                "SELECT id,creation_id,original_name,media_type,mime_type,byte_size,sha256,created_at "
+                f"FROM creation_media WHERE creation_id IN ({placeholders}) ORDER BY created_at ASC,id ASC",
+                creation_ids,
+            ).fetchall()
+            for media_row in media_rows:
+                media_by_creation.setdefault(media_row["creation_id"], []).append(serialize_media(media_row))
+            comment_rows = connection.execute(
+                "SELECT creation_id,COUNT(*) AS n FROM creation_comments "
+                f"WHERE creation_id IN ({placeholders}) GROUP BY creation_id",
+                creation_ids,
+            ).fetchall()
+            comment_counts = {row["creation_id"]: int(row["n"]) for row in comment_rows}
     return [
         {
             **serialize_creation(row),
             "is_owner": bool(user and row["author_id"] == user["id"]),
             "payout_ready": row["author_id"] in payout_ready_ids,
+            "comment_count": comment_counts.get(row["id"], 0),
+            "media_count": len(media_by_creation.get(row["id"], [])),
+            "preview_media": media_by_creation.get(row["id"], [])[:3],
         }
         for row in rows
     ]
@@ -3353,7 +3454,7 @@ def fetch_media(media_id: str, request: Request):
         media_type=row["mime_type"],
         headers={
             "Content-Disposition": f'inline; filename="{media_id}{extension}"',
-            "Cache-Control": "private, no-store",
+            "Cache-Control": "public, max-age=3600" if is_public else "private, no-store",
         },
     )
 
@@ -3427,6 +3528,164 @@ def witness_creation(creation_id: str, payload: WitnessInput, user: dict = Depen
             pass
         updated = connection.execute("SELECT * FROM creations WHERE id=?", (creation_id,)).fetchone()
     return {"creation": serialize_creation(updated), "witnessed": True, "already_recorded": False, "event_hash": event_hash, "message": "Your explicit witness action was recorded. It does not imply a payment or endorsement."}
+
+
+def _comment_visibility(connection, creation_id: str, user: dict | None):
+    creation = connection.execute(
+        "SELECT c.id,c.entity_id,c.author_id,c.visibility,c.title,e.visibility AS entity_visibility "
+        "FROM creations c JOIN entities e ON e.id=c.entity_id WHERE c.id=?",
+        (creation_id,),
+    ).fetchone()
+    if creation is None:
+        raise HTTPException(status_code=404, detail="Creation not found.")
+    is_public = creation["visibility"] == "public" and creation["entity_visibility"] == "public"
+    if not is_public and (user is None or user["id"] != creation["author_id"]):
+        raise HTTPException(status_code=404, detail="Creation not found.")
+    return creation
+
+
+def _serialize_comment(row: dict[str, Any], user: dict | None, creation_author_id: str | None) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "creation_id": row["creation_id"],
+        "username": row["username"],
+        "display_name": row.get("display_name") or row["username"],
+        "body": row["body"],
+        "created_at": row["created_at"],
+        "is_owner": bool(user and row["user_id"] == user["id"]),
+        "can_delete": bool(user and (row["user_id"] == user["id"] or creation_author_id == user["id"])),
+    }
+
+
+@app.get("/api/creations/{creation_id}/comments")
+def list_creation_comments(creation_id: str, request: Request, limit: int = Query(default=100, ge=1, le=200)):
+    user = request_user(request)
+    with db() as connection:
+        creation = _comment_visibility(connection, creation_id, user)
+        rows = connection.execute(
+            "SELECT c.id,c.creation_id,c.user_id,c.body,c.created_at,u.username,"
+            "(SELECT display_name FROM entities e WHERE e.owner_id=c.user_id AND e.is_profile=1 LIMIT 1) AS display_name "
+            "FROM creation_comments c JOIN users u ON u.id=c.user_id "
+            "WHERE c.creation_id=? ORDER BY c.created_at ASC,c.id ASC LIMIT ?",
+            (creation_id, limit),
+        ).fetchall()
+    return [_serialize_comment(dict(row), user, creation["author_id"]) for row in rows]
+
+
+@app.post("/api/creations/{creation_id}/comments", status_code=201)
+def create_creation_comment(creation_id: str, payload: CommentInput, user: dict = Depends(require_user), _: None = Depends(require_csrf)):
+    body = payload.body.strip()
+    if any(ord(character) < 32 and character not in "\n\t" for character in body):
+        raise HTTPException(status_code=422, detail="Comment text contains control characters.")
+    with db() as connection:
+        creation = _comment_visibility(connection, creation_id, user)
+        if creation["visibility"] != "public" or creation["entity_visibility"] != "public":
+            raise HTTPException(status_code=409, detail="Only public creations accept comments.")
+        comment_id = f"comment-{uuid.uuid4().hex}"
+        created_at = utc_now()
+        connection.execute(
+            "INSERT INTO creation_comments(id,creation_id,user_id,body,created_at) VALUES(?,?,?,?,?)",
+            (comment_id, creation_id, user["id"], body, created_at),
+        )
+        record_world_event(
+            connection,
+            aggregate_type="creation",
+            aggregate_id=creation_id,
+            actor_id=user["id"],
+            event_type="creation.commented",
+            creation_id=creation_id,
+            entity_id=creation["entity_id"],
+            payload={"comment_id": comment_id, "creation_id": creation_id, "excerpt": body[:160]},
+            is_public=True,
+        )
+        audit(connection, user["id"], "creation.commented", {"creation_id": creation_id, "comment_id": comment_id})
+        if creation["author_id"] and creation["author_id"] != user["id"]:
+            connection.execute(
+                "INSERT INTO notifications(id,user_id,event_type,actor_id,creation_id,payload_json,is_read,created_at) VALUES(?,?,?,?,?,?,0,?)",
+                (
+                    uuid.uuid4().hex,
+                    creation["author_id"],
+                    "comment.received",
+                    user["id"],
+                    creation_id,
+                    json.dumps({"comment_id": comment_id, "name": user["username"], "creation_title": creation["title"], "excerpt": body[:160]}, separators=(",", ":")),
+                    created_at,
+                ),
+            )
+        row = connection.execute(
+            "SELECT c.id,c.creation_id,c.user_id,c.body,c.created_at,u.username,"
+            "(SELECT display_name FROM entities e WHERE e.owner_id=c.user_id AND e.is_profile=1 LIMIT 1) AS display_name "
+            "FROM creation_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?",
+            (comment_id,),
+        ).fetchone()
+    return _serialize_comment(dict(row), user, creation["author_id"])
+
+
+@app.delete("/api/creations/{creation_id}/comments/{comment_id}")
+def delete_creation_comment(creation_id: str, comment_id: str, user: dict = Depends(require_user), _: None = Depends(require_csrf)):
+    with db() as connection:
+        creation = connection.execute("SELECT id,author_id,entity_id FROM creations WHERE id=?", (creation_id,)).fetchone()
+        if creation is None:
+            raise HTTPException(status_code=404, detail="Creation not found.")
+        comment = connection.execute(
+            "SELECT id,user_id FROM creation_comments WHERE id=? AND creation_id=?", (comment_id, creation_id)
+        ).fetchone()
+        if comment is None:
+            raise HTTPException(status_code=404, detail="Comment not found.")
+        if comment["user_id"] != user["id"] and creation["author_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Only the comment author or creation owner can remove this comment.")
+        connection.execute("DELETE FROM creation_comments WHERE id=?", (comment_id,))
+        record_world_event(
+            connection,
+            aggregate_type="creation",
+            aggregate_id=creation_id,
+            actor_id=user["id"],
+            event_type="creation.comment_removed",
+            creation_id=creation_id,
+            entity_id=creation["entity_id"],
+            payload={"comment_id": comment_id, "creation_id": creation_id},
+            is_public=True,
+        )
+        audit(connection, user["id"], "creation.comment_removed", {"creation_id": creation_id, "comment_id": comment_id})
+    return {"deleted": True, "id": comment_id}
+
+
+ARCHETYPE_DETAILS: dict[str, str] = {
+    "Steward": "Keeps long-term care and continuity alive: steady, reliable and low in negative space.",
+    "Builder": "Turns plans into artefacts and evidence: persistent, practical and evidence-rich.",
+    "Witness": "Notices and records what others do: consistent, attentive and evidence-focused.",
+    "Weaver": "Connects people, projects and topics: broad, reciprocal and context-rich.",
+    "Teacher": "Explains, mentors and documents learning: context-rich and strong on evidence.",
+    "Guardian": "Protects boundaries, safety and shared rules: consistent and evidence-led.",
+    "Healer": "Repairs and restores with care: high reciprocity and rich context.",
+    "Explorer": "Seeks novelty and new domains: broad, novel and adaptive.",
+}
+
+
+@app.get("/api/archetypes")
+def archetype_catalog():
+    data = json.loads(Path(__file__).with_name("archetype_vectors.json").read_text(encoding="utf-8"))
+    entries = []
+    for name, vector in data.get("vectors", {}).items():
+        slug = name.lower()
+        entries.append(
+            {
+                "name": name,
+                "slug": slug,
+                "description": ARCHETYPE_DETAILS.get(name, "Local archetype prototype."),
+                "image_url": f"/assets/archetypes/{slug}.jpg",
+                "image_notice": "Illustrative photo from Picsum (Unsplash) for local display; not a measurement or portrait.",
+                "prototype_vector": vector,
+                "feature_order": data.get("feature_order", []),
+                "basis": "local_scoring_prototype_not_measurement",
+            }
+        )
+    return {
+        "version": data.get("version"),
+        "note": data.get("note"),
+        "archetypes": entries,
+        "image_notice": "Archetype images are illustrative photos from Picsum (Unsplash) for local demo display. They are not measurements or portraits of real people.",
+    }
 
 
 def _payment_config_or_503() -> payments.PaystackConfig:
@@ -4124,9 +4383,190 @@ def create_reading(
                 actor_id=user["id"],
                 note=payload.note,
                 is_public=payload.is_public,
+                calibration_input=payload.calibration,
             )
         except (ValueError, TypeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/readings/sources")
+def reading_sources():
+    return calibration.source_catalog()
+
+
+@app.post("/api/entity-resolution/cluster")
+def entity_resolution_cluster(
+    payload: EntityResolutionInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    try:
+        result = entity_resolution.cluster_addresses(payload.addresses)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {**result, "requested_by": user["id"]}
+
+
+@app.get("/api/beo/{beo_id}/fitness")
+def beo_fitness(beo_id: str, user: dict = Depends(require_user)):
+    with db() as connection:
+        entity = connection.execute(
+            "SELECT owner_id FROM entities WHERE beo_id=? ORDER BY is_profile DESC, created_at ASC LIMIT 1",
+            (beo_id,),
+        ).fetchone()
+        if entity is None:
+            raise HTTPException(status_code=404, detail="The BEO does not exist.")
+        if entity["owner_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Only the BEO owner can view its fitness inputs.")
+        try:
+            return fitness.evaluate_fitness(connection, beo_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/beo/{beo_id}/fitness/outcomes", status_code=201)
+def record_beo_fitness_outcome(
+    beo_id: str,
+    payload: FitnessOutcomeInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    with db() as connection:
+        entity = connection.execute(
+            "SELECT owner_id FROM entities WHERE beo_id=? ORDER BY is_profile DESC, created_at ASC LIMIT 1",
+            (beo_id,),
+        ).fetchone()
+        if entity is None:
+            raise HTTPException(status_code=404, detail="The BEO does not exist.")
+        if entity["owner_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Only the BEO owner can record fitness outcomes.")
+        try:
+            return fitness.record_outcome(
+                connection,
+                beo_id,
+                actor_id=user["id"],
+                predicted=payload.predicted,
+                realized=payload.realized,
+                note=payload.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/beo/{beo_id}/anima")
+def beo_anima(beo_id: str, request: Request):
+    user = request_user(request)
+    with db() as connection:
+        entity = connection.execute(
+            "SELECT owner_id,visibility FROM entities WHERE beo_id=? ORDER BY is_profile DESC, created_at ASC LIMIT 1",
+            (beo_id,),
+        ).fetchone()
+        is_owner = bool(user is not None and entity is not None and entity["owner_id"] == user["id"])
+        if entity is not None and entity["visibility"] != "public" and not is_owner:
+            raise HTTPException(status_code=404, detail="BEO profile not found.")
+        try:
+            return anima.evaluate_anima(connection, beo_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/beo/{beo_id}/anima/documents", status_code=201)
+def add_beo_anima_documents(
+    beo_id: str,
+    payload: AnimaDocumentsInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    with db() as connection:
+        entity = connection.execute(
+            "SELECT owner_id FROM entities WHERE beo_id=? ORDER BY is_profile DESC, created_at ASC LIMIT 1",
+            (beo_id,),
+        ).fetchone()
+        if entity is None:
+            raise HTTPException(status_code=404, detail="The BEO does not exist.")
+        if entity["owner_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Only the BEO owner can ingest documents.")
+        try:
+            records = anima.ingest_documents(
+                connection, beo_id, payload.documents, actor_id=user["id"]
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"documents": records, "count": len(records)}
+
+
+@app.post("/api/beo/{beo_id}/anima/source-events", status_code=201)
+def add_beo_anima_source_event(
+    beo_id: str,
+    payload: AnimaSourceEventInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    with db() as connection:
+        entity = connection.execute(
+            "SELECT owner_id FROM entities WHERE beo_id=? ORDER BY is_profile DESC, created_at ASC LIMIT 1",
+            (beo_id,),
+        ).fetchone()
+        if entity is None:
+            raise HTTPException(status_code=404, detail="The BEO does not exist.")
+        if entity["owner_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Only the BEO owner can record source events.")
+        try:
+            return anima.record_source_event(
+                connection,
+                beo_id,
+                source=payload.source,
+                event=payload.event,
+                actor_id=user["id"],
+                note=payload.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/beo/{beo_id}/trajectory-anomaly")
+def beo_trajectory_anomaly(beo_id: str, request: Request):
+    user = request_user(request)
+    with db() as connection:
+        entity = connection.execute(
+            "SELECT owner_id,visibility FROM entities WHERE beo_id=? ORDER BY is_profile DESC, created_at ASC LIMIT 1",
+            (beo_id,),
+        ).fetchone()
+        is_owner = bool(user is not None and entity is not None and entity["owner_id"] == user["id"])
+        if entity is not None and entity["visibility"] != "public" and not is_owner:
+            raise HTTPException(status_code=404, detail="BEO profile not found.")
+        try:
+            return action_economy.trajectory_state(connection, beo_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/beo/{beo_id}/trajectory-anomaly/review")
+def review_beo_trajectory_anomaly(
+    beo_id: str,
+    payload: TrajectoryReviewInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    with db() as connection:
+        entity = connection.execute(
+            "SELECT owner_id FROM entities WHERE beo_id=? ORDER BY is_profile DESC, created_at ASC LIMIT 1",
+            (beo_id,),
+        ).fetchone()
+        if entity is None:
+            raise HTTPException(status_code=404, detail="The BEO does not exist.")
+        if entity["owner_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Only the BEO owner can review this trajectory lock.")
+        try:
+            return action_economy.review_trajectory_lock(
+                connection,
+                beo_id,
+                actor_id=user["id"],
+                decision=payload.decision,
+                note=payload.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/beo/{beo_id}/connections")
@@ -4276,6 +4716,27 @@ def attest_checkpoint(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/validators/consensus")
+def validator_consensus_round(
+    payload: ConsensusRoundInput,
+    user: dict = Depends(require_user),
+    _: None = Depends(require_csrf),
+):
+    with db() as connection:
+        try:
+            return bft.run_consensus_round(
+                connection,
+                checkpoint_root=payload.checkpoint_root,
+                observations=[item.model_dump() for item in payload.observations],
+                reference_value=payload.reference_value,
+                delta_base=payload.delta_base,
+                volatility=payload.volatility,
+                actor_id=user["id"],
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/validators/finality/{checkpoint_root}")
 def validator_finality(checkpoint_root: str):
     root = checkpoint_root.strip().lower()
@@ -4324,6 +4785,30 @@ def list_validator_incidents(
             raise HTTPException(status_code=403, detail="You can only view incidents for your own validators.")
         incidents = validators.list_incidents(connection, validator_id=validator_id, limit=200)
         return [item for item in incidents if item["validator_id"] in own_ids][:limit]
+
+
+@app.get("/api/validators/disputes")
+def list_validator_disputes(
+    user: dict = Depends(require_user),
+    incident_id: str | None = None,
+    validator_id: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with db() as connection:
+        if user.get("role") == "admin":
+            return validators.list_disputes(
+                connection, incident_id=incident_id, validator_id=validator_id, limit=limit
+            )
+        own_rows = connection.execute(
+            "SELECT validator_id FROM validator_nodes WHERE owner_user_id=?", (user["id"],)
+        ).fetchall()
+        own_ids = {row["validator_id"] for row in own_rows}
+        if validator_id and validator_id not in own_ids:
+            raise HTTPException(status_code=403, detail="You can only view disputes for your own validators.")
+        disputes = validators.list_disputes(
+            connection, incident_id=incident_id, validator_id=validator_id, limit=100
+        )
+        return [item for item in disputes if item["validator_id"] in own_ids][:limit]
 
 
 @app.post("/api/validators/incidents/{incident_id}/dispute", status_code=201)

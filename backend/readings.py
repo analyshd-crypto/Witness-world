@@ -16,7 +16,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
-from . import akashic, akashic_store, beo, protocol
+from . import akashic, akashic_store, beo, calibration, protocol
 
 READING_KINDS = (
     "biological_capital",
@@ -245,6 +245,7 @@ def _serialize(entry: Mapping[str, Any]) -> dict[str, Any]:
         "result": payload.get("result"),
         "availability": payload.get("availability"),
         "basis": payload.get("basis"),
+        "calibration": payload.get("calibration"),
         "note": payload.get("note"),
         "recorded_by": payload.get("recorded_by"),
         "occurred_at": entry.get("occurred_at"),
@@ -266,6 +267,7 @@ def record_reading(
     recorded_at: str | None = None,
     note: str = "",
     is_public: bool = True,
+    calibration_input: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Append one explicit L6-L9 reading to the Akashic Index."""
     try:
@@ -287,8 +289,26 @@ def record_reading(
         raise
     except ValueError as exc:
         raise ReadingError(str(exc)) from exc
+    calibration_result = None
+    if calibration_input is not None:
+        if not isinstance(calibration_input, Mapping):
+            raise ReadingError("calibration must be an object with reference_pairs and optional tolerance.")
+        try:
+            calibration_result = calibration.evaluate_calibration(
+                calibration_input.get("reference_pairs"),
+                tolerance=calibration_input.get("tolerance", 0.10),
+            )
+        except ValueError as exc:
+            raise ReadingError(str(exc)) from exc
     reading_id = "rdg_" + secrets.token_hex(16)
     occurred_at = recorded_at or utc_now()
+    availability = "caller_supplied_unverified"
+    if calibration_result is not None:
+        availability = (
+            "caller_supplied_local_calibration_check_passed"
+            if calibration_result["passed"]
+            else "caller_supplied_local_calibration_check_failed"
+        )
     payload = {
         "reading_id": reading_id,
         "beo_id": beo_id,
@@ -296,7 +316,8 @@ def record_reading(
         "inputs": clean_inputs,
         "score": computed["score"],
         "result": computed["result"],
-        "availability": "caller_supplied_unverified",
+        "calibration": calibration_result,
+        "availability": availability,
         "basis": "explicit_reading_recorded_by_account",
         "note": note.strip()[:500],
         "recorded_by": actor_id,

@@ -311,6 +311,16 @@ creation_evidence = Table(
     CheckConstraint("visibility IN ('public','unlisted','private')", name="ck_evidence_visibility"),
 )
 
+creation_comments = Table(
+    "creation_comments", metadata,
+    Column("id", String(100), primary_key=True),
+    Column("creation_id", String(100), ForeignKey("creations.id", ondelete="CASCADE"), nullable=False),
+    Column("user_id", String(80), ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("body", Text, nullable=False),
+    Column("created_at", Text, nullable=False),
+)
+Index("ix_creation_comments_creation_time", creation_comments.c.creation_id, creation_comments.c.created_at.desc())
+
 research_claims = Table(
     "research_claims", metadata,
     Column("id", String(100), primary_key=True),
@@ -1028,6 +1038,10 @@ def initialize_timescale() -> None:
         connection.execute(
             text("INSERT INTO schema_migrations(version,applied_at) VALUES (:version,:applied_at) ON CONFLICT (version) DO NOTHING"),
             {"version": 6, "applied_at": datetime.now(timezone.utc).isoformat()},
+        )
+        connection.execute(
+            text("INSERT INTO schema_migrations(version,applied_at) VALUES (:version,:applied_at) ON CONFLICT (version) DO NOTHING"),
+            {"version": 7, "applied_at": datetime.now(timezone.utc).isoformat()},
         )
 
 
